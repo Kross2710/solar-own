@@ -321,6 +321,12 @@ class Assistant:
                 response = await client.post(url, headers=headers, json=body)
             response.raise_for_status()
             data = response.json()
+        # OpenRouter/OpenAI-compatible có thể trả 200 kèm trường `error` (model không
+        # có/hết quota) và không có choices — báo lỗi thay vì trả lời trống im lặng.
+        if data.get("error"):
+            raise RuntimeError(
+                "OpenAI-compatible provider error: " + json.dumps(data["error"], ensure_ascii=False)
+            )
         choices = data.get("choices") or []
         content = (choices[0].get("message") or {}).get("content") if choices else None
         text = _THINK_RE.sub("", content or "").strip()
