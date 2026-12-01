@@ -57,7 +57,7 @@ async function TonightBattery({metrics,forecast,t,fmtNum}) {
   const [reading,prediction] = await Promise.all([metrics,forecast]);
   const plan = batteryPlan(reading,prediction?.night_need_kwh ?? null);
   return <div><dt>{t("Tonight’s battery")}</dt><dd>{plan?.enough == null ? t("Coverage unknown") : t(plan.enough ? "Enough for a typical night" : "Some grid power needed")}
-    {plan && <small>{fmtNum(reading?.battery_soc)}% · {fmtNum(plan.usableKwh)}{t(" kWh available")}{plan.needKwh != null && " · "+fmtNum(plan.needKwh)+t(" kWh typically needed")}</small>}</dd></div>;
+    {plan && <small>{t("Battery charge · ")}{fmtNum(reading?.battery_soc)}% · {fmtNum(plan.usableKwh)}{t(" kWh available")}{plan.needKwh != null && " · "+fmtNum(plan.needKwh)+t(" kWh typically needed")}</small>}</dd></div>;
 }
 
 async function Suggestion({metrics,forecast,money,demo,t}) {
