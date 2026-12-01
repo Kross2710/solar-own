@@ -143,6 +143,16 @@ While `server.py` is running:
 
 `POST /api/sync` starts the same history pass in the background. It returns 409 if one is already running and 429 if the last one finished less than 2 minutes ago.
 
+## API authentication
+
+Read-only dashboard endpoints stay open so the public demo keeps working. The owner endpoints that read history or spend money require the configured API token:
+
+- `GET /api/status`
+- `POST /api/sync`
+- `GET /api/export.csv`
+
+Send it as a bearer header, for example `Authorization: Bearer <token>`. Configure it in `config.json` under `api.token` or with the `SOLAR_API_TOKEN` environment variable. The assistant's `POST /api/notices/{id}/dismiss` is rate-limited (20 per minute per client) but needs no token, so the public chat stays interactive.
+
 ## Cloud, local, EVN, and the assistant
 
 `cloud` logs in to GoodWe SEMS+ and reads station flow, daily curves, and inverter energy counters. Put the account in `config.json` under `cloud.account` and `cloud.password`. `region` can be `auto`, `hk`, `eu`, `au`, `us`, or `cn`.

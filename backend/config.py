@@ -21,6 +21,7 @@ _CREDENTIAL_ENV = {
     ("push", "private_key_file"): "SOLAR_PUSH_PRIVATE_KEY_FILE",
     ("push", "contact"): "SOLAR_PUSH_CONTACT",
     ("push", "setup_code"): "SOLAR_PUSH_SETUP_CODE",
+    ("api", "token"): "SOLAR_API_TOKEN",
 }
 
 

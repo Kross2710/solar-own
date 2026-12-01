@@ -10,6 +10,7 @@ import httpx
 from fastapi.testclient import TestClient
 
 from backend.api import assistant as assistant_api
+from backend.api import auth as auth_api
 from backend.app import create_app
 from backend.config import load_config
 from backend.runtime import AppRuntime
@@ -52,7 +53,7 @@ class AssistantApiTests(TestCase):
         self.assistant = FakeAssistant()
         self.runtime = AppRuntime(
             root=Path(self.tmp.name),
-            config={"source": "mock", "currency": "VND", "battery_reserve_percent": 20},
+            config={"source": "mock", "currency": "VND", "battery_reserve_percent": 20, "api": {"token": "test-api-token"}},
             live_provider=self.provider,
             history_provider=self.provider,
             poll_interval=5,
@@ -61,6 +62,7 @@ class AssistantApiTests(TestCase):
             assistant=self.assistant,  # type: ignore[arg-type]
         )
         assistant_api._last_turn["at"] = None
+        auth_api._write_limiter.hits.clear()
         self.client_context = TestClient(create_app(self.runtime, mount_static=False))
         self.client = self.client_context.__enter__()
 
@@ -146,8 +148,9 @@ class AssistantApiTests(TestCase):
 
     def test_status_sync_and_export(self) -> None:
         self.store.backfill_energy({"2026-09-01": {"cons": 40.0, "buy": 8.0}})
+        headers = {"Authorization": "Bearer test-api-token"}
 
-        status = self.client.get("/api/status").json()
+        status = self.client.get("/api/status", headers=headers).json()
         self.assertEqual(status["history"], {"days": 1, "first_day": "2026-09-01", "last_day": "2026-09-01"})
         self.assertFalse(status["sync"]["supported"])
         self.assertTrue(status["assistant"])
@@ -155,19 +158,35 @@ class AssistantApiTests(TestCase):
         self.assertEqual(self.client.post("/api/action", json={"kind": "set_reserve"}).status_code, 404)
 
         self.runtime.last_sync = {"finished_at": datetime.now(VN_TZ).isoformat(timespec="seconds")}
-        too_soon = self.client.post("/api/sync")
+        too_soon = self.client.post("/api/sync", headers=headers)
         self.assertEqual(too_soon.status_code, 429)
         self.assertEqual(too_soon.json()["reason"], "too_soon")
 
         self.runtime.last_sync = None
-        self.assertEqual(self.client.post("/api/sync").json(), {"ok": True})
+        self.assertEqual(self.client.post("/api/sync", headers=headers).json(), {"ok": True})
 
-        csv_response = self.client.get("/api/export.csv")
+        csv_response = self.client.get("/api/export.csv", headers=headers)
         self.assertIn("attachment", csv_response.headers["content-disposition"])
         self.assertEqual(csv_response.text.splitlines(), [
             "day,generation_kwh,consumption_kwh,grid_buy_kwh",
             "2026-09-01,,40.0,8.0",
         ])
+
+    def test_owner_endpoints_require_auth(self) -> None:
+        self.assertEqual(self.client.get("/api/status").status_code, 401)
+        self.assertEqual(self.client.get("/api/export.csv").status_code, 401)
+        self.assertEqual(self.client.post("/api/sync").status_code, 401)
+        self.assertEqual(
+            self.client.get("/api/status", headers={"Authorization": "Bearer wrong"}).status_code, 401
+        )
+
+    def test_notices_dismiss_is_rate_limited(self) -> None:
+        expires = (datetime.now(VN_TZ) + timedelta(days=1)).strftime("%Y-%m-%dT%H:%M")
+        self.store.notice_add("night_load_high", "2026-09-29", "warn", {"night_kwh": 40.3, "avg_kwh": 23.9}, expires)
+        notice_id = self.client.get("/api/notices").json()["notices"][0]["id"]
+        for _ in range(20):
+            self.assertEqual(self.client.post(f"/api/notices/{notice_id}/dismiss").status_code, 200)
+        self.assertEqual(self.client.post(f"/api/notices/{notice_id}/dismiss").status_code, 429)
 
     def test_notices_list_and_dismiss(self) -> None:
         expires = (datetime.now(VN_TZ) + timedelta(days=1)).strftime("%Y-%m-%dT%H:%M")

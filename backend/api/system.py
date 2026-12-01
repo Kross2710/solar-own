@@ -11,6 +11,7 @@ from typing import Any
 from fastapi import APIRouter, Depends
 from fastapi.responses import JSONResponse, Response
 
+from backend.api.auth import ApiToken
 from backend.runtime import AppRuntime, get_runtime
 from backend.services.sync import sync_once
 from providers.base import VN_TZ
@@ -31,7 +32,7 @@ def _seconds_since(iso: str | None) -> float | None:
 
 
 @router.get("/status")
-async def status(runtime: AppRuntime = Depends(get_runtime)) -> JSONResponse:
+async def status(token: ApiToken, runtime: AppRuntime = Depends(get_runtime)) -> JSONResponse:
     store = runtime.store
     rows = store.daily_full(4000)
     evn_days = store.evn_daily_all()
@@ -71,7 +72,7 @@ async def status(runtime: AppRuntime = Depends(get_runtime)) -> JSONResponse:
 
 
 @router.post("/sync")
-async def sync_now(runtime: AppRuntime = Depends(get_runtime)) -> JSONResponse:
+async def sync_now(token: ApiToken, runtime: AppRuntime = Depends(get_runtime)) -> JSONResponse:
     """Start a sync pass in the background; the UI polls /api/status for the result."""
     if runtime.sync_lock.locked():
         return JSONResponse({"ok": False, "reason": "running"}, status_code=409)
@@ -88,7 +89,7 @@ async def sync_now(runtime: AppRuntime = Depends(get_runtime)) -> JSONResponse:
 
 
 @router.get("/export.csv")
-async def export_csv(runtime: AppRuntime = Depends(get_runtime)) -> Response:
+async def export_csv(token: ApiToken, runtime: AppRuntime = Depends(get_runtime)) -> Response:
     """The whole `daily` table (it is never pruned): generation, consumption, grid purchase."""
     buffer = io.StringIO()
     writer = csv.writer(buffer)
