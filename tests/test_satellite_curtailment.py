@@ -96,3 +96,38 @@ class SatelliteBackfillTests(TestCase):
                 self.assertEqual(store.curtailment_days(), {later})
                 self.assertEqual(asyncio.run(curtailment.backfill_satellite(runtime)), 1)
                 self.assertEqual(store.curtailment_days(), {failed, later})
+
+    def test_falls_back_to_half_sine_when_satellite_data_missing(self):
+        import asyncio
+        from datetime import datetime, timedelta
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from types import SimpleNamespace
+        from unittest.mock import AsyncMock, patch
+
+        from backend.services import curtailment
+        from providers.base import VN_TZ
+        from providers.history import HistoryStore
+
+        today = datetime.now(VN_TZ).date()
+        day = (today - timedelta(days=1)).isoformat()
+        # Battery full in the afternoon; the inverter throttles PV down to the load.
+        curve = {"points": [
+            dict(t=f"{minute // 60:02d}:{minute % 60:02d}",
+                 pv=5000 if 400 <= minute < 630 else (900 if 630 <= minute <= 900 else 0),
+                 load=900, batt=0, soc=100 if 400 <= minute <= 900 else 30, grid=0)
+            for minute in range(0, 1440, 5)
+        ]}
+        fetch = AsyncMock(return_value=curve)
+        with TemporaryDirectory() as directory:
+            store = HistoryStore(Path(directory) / "history.db", satellite_curtailment=True)
+            store.backfill_daily({day: 20}, _today=today.isoformat())
+            runtime = SimpleNamespace(
+                config={"capacity_kw": 16}, latest={"lat": 10, "lon": 106},
+                history_provider=SimpleNamespace(fetch_day_curve=fetch), store=store,
+            )
+            with (patch.object(curtailment.satellite, "fetch_radiation", return_value={}),
+                  patch.object(curtailment, "REQUEST_PAUSE_SECONDS", 0)):
+                asyncio.run(curtailment.backfill_satellite(runtime))
+            self.assertEqual(store.curtailment_days(), {day})
+            self.assertGreater(store.curtailment_recent()[0]["lost"], 0)
