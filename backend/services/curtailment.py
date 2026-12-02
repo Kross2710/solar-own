@@ -134,7 +134,9 @@ async def backfill_satellite(runtime: AppRuntime) -> int:
     written = 0
     for day in sorted(pending):
         bins = list(satellite.intervals([], radiation, day))
-        if not any(satellite.finite(sun) for sun, _ in bins):
+        has_satellite = any(satellite.finite(sun) for sun, _ in bins)
+        if not has_satellite and day < first.isoformat():
+            # Calibration window without radiation: nothing to compute.
             continue
         try:
             curve = await runtime.history_provider.fetch_day_curve(day)
@@ -146,19 +148,26 @@ async def backfill_satellite(runtime: AppRuntime) -> int:
         points = curve.get("points") or []
         if not points:
             continue
-        bins = list(satellite.intervals(points, radiation, day))
-        gain = satellite.daily_gain(bins)
-        complete_bins = sum(satellite.finite(sun) and all(map(satellite.valid, samples))
-                            for sun, samples in bins)
-        if gain is not None or complete_bins * 10 >= MIN_HISTORY_MINUTES:
-            runtime.store.record_satellite_gain(day, gain)
-            gains[day] = gain
-        if day >= first.isoformat():
-            estimate = _estimate_satellite(curve, radiation, day, _gain(gains, day),
-                                           runtime.config.get("capacity_kw"))
-            if estimate["covered_minutes"] >= MIN_HISTORY_MINUTES:
-                runtime.store.record_curtailment(day, estimate["lost_kwh"], estimate["full_at"])
-                written += 1
+        if has_satellite:
+            bins = list(satellite.intervals(points, radiation, day))
+            gain = satellite.daily_gain(bins)
+            complete_bins = sum(satellite.finite(sun) and all(map(satellite.valid, samples))
+                                for sun, samples in bins)
+            if gain is not None or complete_bins * 10 >= MIN_HISTORY_MINUTES:
+                runtime.store.record_satellite_gain(day, gain)
+                gains[day] = gain
+            if day >= first.isoformat():
+                estimate = _estimate_satellite(curve, radiation, day, _gain(gains, day),
+                                               runtime.config.get("capacity_kw"))
+                if estimate["covered_minutes"] >= MIN_HISTORY_MINUTES:
+                    runtime.store.record_curtailment(day, estimate["lost_kwh"], estimate["full_at"])
+                    written += 1
+        else:
+            # No satellite radiation for this day: fall back to the half-sine
+            # estimate (inverter data only) so recent days are not left stale.
+            estimate = estimate_curtailment(points, capacity_kw=runtime.config.get("capacity_kw"))
+            runtime.store.record_curtailment(day, estimate["lost_kwh"] or 0, estimate["full_at"])
+            written += 1
     return written
 
 
