@@ -4,7 +4,7 @@ from contextlib import closing
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import IsolatedAsyncioTestCase, TestCase
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 from providers.cloud_goodwe import (
     CloudGoodWeProvider,
@@ -94,3 +94,32 @@ class SemsBackfillTests(IsolatedAsyncioTestCase):
 
         self.assertEqual(count, 2)
         self.assertEqual(samples, [(f"{day}T12:45", 4000.0), (f"{day}T12:50", 5000.0)])
+
+    async def test_energy_reads_single_day_windows(self):
+        # The SEMS statistics endpoint only returns data for single-day windows,
+        # so the backfill must request one day at a time to collect anything.
+        from datetime import datetime
+
+        from providers.base import VN_TZ
+
+        provider = CloudGoodWeProvider(account="", password="")
+        self.addAsyncCleanup(provider.close)
+        today = datetime.now(VN_TZ).date()
+        calls = []
+
+        async def fake_statistics(start, end):
+            calls.append((start, end))
+            if start != end:
+                return []  # multi-day windows carry no data
+            if (today - end).days <= 2:
+                return [{"item": "pSystem", "powerData": [
+                    {"tp": f"{end.isoformat()} 12:00:00", "power": 1.0}
+                ]}]
+            return []
+
+        with patch.object(provider, "_statistics", side_effect=fake_statistics), \
+             patch.object(provider, "_ensure_station", new=AsyncMock(return_value=None)):
+            result = await provider._energy(1)
+
+        self.assertTrue(all(start == end for start, end in calls), "all calls must be single-day")
+        self.assertTrue(result, "expected at least one day of data")
