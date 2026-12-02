@@ -10,6 +10,7 @@ from providers.cloud_goodwe import (
     CloudGoodWeProvider,
     curve_points,
     energy_by_day,
+    RATE_LIMIT_RETRIES,
     sems_password,
     sems_signature,
 )
@@ -123,3 +124,52 @@ class SemsBackfillTests(IsolatedAsyncioTestCase):
 
         self.assertTrue(all(start == end for start, end in calls), "all calls must be single-day")
         self.assertTrue(result, "expected at least one day of data")
+
+
+class CloudGoodWeRequestTests(IsolatedAsyncioTestCase):
+    def _make_provider(self) -> CloudGoodWeProvider:
+        provider = CloudGoodWeProvider(account="", password="")
+        self.addAsyncCleanup(provider.close)
+        provider._api = "http://fake"
+        provider._session = {"uid": "u", "token": "t", "client": "semsPlusWeb"}
+        return provider
+
+    @staticmethod
+    def _response(body: dict):
+        class FakeResponse:
+            def __init__(self, body: dict) -> None:
+                self._body = body
+
+            def json(self) -> dict:
+                return self._body
+
+        return FakeResponse(body)
+
+    async def test_request_retries_rate_limited_calls(self) -> None:
+        # A GY0429 (rate-limit) response must be retried with a backoff, not
+        # raised immediately.
+        provider = self._make_provider()
+        rate_limited = {"code": "GY0429", "msg": "rate limit"}
+        success = {"code": "0", "data": {"ok": True}}
+        mock_request = AsyncMock(side_effect=[
+            self._response(rate_limited),
+            self._response(rate_limited),
+            self._response(success),
+        ])
+        with patch.object(provider._client, "request", mock_request), \
+             patch("providers.cloud_goodwe.asyncio.sleep", new=AsyncMock()):
+            result = await provider._request("POST", "/path")
+
+        self.assertEqual(result, success)
+        self.assertEqual(mock_request.call_count, 3)
+
+    async def test_request_gives_up_after_rate_limit_retries(self) -> None:
+        provider = self._make_provider()
+        rate_limited = {"code": "GY0429", "msg": "rate limit"}
+        mock_request = AsyncMock(side_effect=[self._response(rate_limited)] * 10)
+        with patch.object(provider._client, "request", mock_request), \
+             patch("providers.cloud_goodwe.asyncio.sleep", new=AsyncMock()):
+            with self.assertRaises(RuntimeError):
+                await provider._request("POST", "/path")
+
+        self.assertEqual(mock_request.call_count, RATE_LIMIT_RETRIES + 1)
