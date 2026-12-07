@@ -61,7 +61,7 @@ class AssistantApiTests(TestCase):
             assistant=self.assistant,  # type: ignore[arg-type]
         )
         assistant_api._last_turn["at"] = None
-        self.client_context = TestClient(create_app(self.runtime, mount_static=False))
+        self.client_context = TestClient(create_app(self.runtime))
         self.client = self.client_context.__enter__()
 
     def tearDown(self) -> None:
