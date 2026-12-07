@@ -8,6 +8,7 @@ from collections.abc import AsyncIterator
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 
 from backend.api.assistant import router as assistant_router
 from backend.api.history import router as history_router
@@ -71,5 +72,19 @@ def create_app(runtime: AppRuntime | None = None) -> FastAPI:
     application.include_router(assistant_router)
     application.include_router(system_router)
     application.include_router(push_router)
+
+    @application.get("/", include_in_schema=False)
+    async def root() -> JSONResponse:
+        """Deliberate landing page: this process is API-only, no HTML is served.
+
+        Keeps root probes and kiosk bookmarks off an incidental 404 and points
+        them at the health endpoint and the Next.js dashboard instead.
+        """
+        return JSONResponse({
+            "service": "solar-dashboard-api",
+            "status": "/api/status",
+            "docs": "/docs",
+            "dashboard": "frontend/solar-next",
+        })
 
     return application

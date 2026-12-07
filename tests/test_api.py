@@ -141,8 +141,18 @@ class BackendEntryPointTests(TestCase):
         client = self.enterContext(TestClient(create_app(runtime)))
         response = client.get("/")
 
-        self.assertEqual(response.status_code, 404)
-        self.assertEqual(response.json(), {"detail": "Not Found"})
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(
+            response.json(),
+            {
+                "service": "solar-dashboard-api",
+                "status": "/api/status",
+                "docs": "/docs",
+                "dashboard": "frontend/solar-next",
+            },
+        )
+        # The landing JSON must win over any legacy web/ content.
+        self.assertNotIn("Home Solar", response.text)
 
 
 class ThrowingProvider(Provider):
