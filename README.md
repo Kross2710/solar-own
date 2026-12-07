@@ -93,7 +93,7 @@ cd frontend/solar-app
 npm run dev
 ```
 
-Open [http://localhost:3001](http://localhost:3001). FastAPI serves the API on [http://127.0.0.1:8787](http://127.0.0.1:8787); it serves no HTML, and its root returns a small JSON landing page pointing at `/api/status` (health), `/docs`, and the dashboard. Next.js rewrites `/api/*` to that process, with a 120 second proxy timeout so a long assistant reply is not cut off. Override the target with `BACKEND_URL` if the API is not on port 8787.
+Open [http://localhost:3001](http://localhost:3001). FastAPI serves the API on [http://127.0.0.1:8787](http://127.0.0.1:8787); it serves no HTML, and its root returns a small JSON landing page pointing at `/api/status` (health), `/docs`, and the dashboard. The former built-in `web/` static dashboard has been removed and `frontend/solar-next` is the only dashboard, so a kiosk or uptime probe pinned to the backend root should be repointed at the Next.js app, or at `/api/status` for health checks. Next.js rewrites `/api/*` to that process, with a 120 second proxy timeout so a long assistant reply is not cut off. Override the target with `BACKEND_URL` if the API is not on port 8787.
 
 To open the dev server from another device, run `npx next dev --hostname 0.0.0.0 --port 3001` and configure the device's origin in `frontend/solar-next/next.config.mjs` if needed.
 

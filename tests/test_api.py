@@ -5,7 +5,7 @@ from unittest import TestCase
 from fastapi.testclient import TestClient
 
 from backend.app import create_app
-from backend.runtime import AppRuntime, create_runtime
+from backend.runtime import AppRuntime
 from providers.base import Metrics, Provider
 from providers.evn import EvnTariff
 
@@ -131,15 +131,37 @@ class ApiSmokeTests(TestCase):
 
 
 class BackendEntryPointTests(TestCase):
-    def test_root_ignores_legacy_static_files(self) -> None:
-        root = Path(self.enterContext(TemporaryDirectory()))
+    """The backend is API-only: / is a deliberate JSON landing page, not static HTML."""
+
+    def setUp(self) -> None:
+        temp_dir = TemporaryDirectory()
+        self.addCleanup(temp_dir.cleanup)
+        root = Path(temp_dir.name)
         legacy_web = root / "web"
         legacy_web.mkdir()
         (legacy_web / "index.html").write_text("<head><title>Home Solar</title></head>", encoding="utf-8")
 
-        runtime = create_runtime({"source": "mock"}, root)
-        client = self.enterContext(TestClient(create_app(runtime)))
-        response = client.get("/")
+        # Hand-built runtime, like the other classes here: create_runtime() with a
+        # real provider would serve lat/lon, and forecast_loop would fire a live
+        # open-meteo request mid-test. FakeProvider carries no location, so the
+        # loop stays asleep and nothing leaves the machine.
+        runtime = AppRuntime(
+            root=root,
+            config={"source": "mock", "currency": "VND"},
+            live_provider=FakeProvider(),
+            history_provider=FakeProvider(),
+            poll_interval=5,
+            store=FakeStore(),  # type: ignore[arg-type]
+            tariff=EvnTariff(),
+        )
+        self.client_context = TestClient(create_app(runtime))
+        self.client = self.client_context.__enter__()
+
+    def tearDown(self) -> None:
+        self.client_context.__exit__(None, None, None)
+
+    def test_root_returns_json_landing_not_legacy_html(self) -> None:
+        response = self.client.get("/")
 
         self.assertEqual(response.status_code, 200)
         self.assertEqual(
@@ -153,6 +175,17 @@ class BackendEntryPointTests(TestCase):
         )
         # The landing JSON must win over any legacy web/ content.
         self.assertNotIn("Home Solar", response.text)
+
+    def test_legacy_static_paths_are_not_served(self) -> None:
+        # Paths the deleted StaticFiles mount used to serve; a partial restore
+        # (e.g. a /vendor-only mount) must not slip through unnoticed.
+        for path in (
+            "/index.html",
+            "/vendor/be-vietnam-pro/font.css",
+            "/vendor/fontawesome/css/all.min.css",
+        ):
+            with self.subTest(path=path):
+                self.assertEqual(self.client.get(path).status_code, 404)
 
 
 class ThrowingProvider(Provider):
