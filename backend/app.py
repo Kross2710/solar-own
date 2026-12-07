@@ -20,14 +20,9 @@ from backend.services.collector import close_providers, poll_loop
 from backend.services.forecast import forecast_loop
 from backend.services.notices import notices_loop
 from backend.services.sync import evn_loop, sync_loop
-from backend.static import NoCacheStaticFiles
 
 
-def create_app(
-    runtime: AppRuntime | None = None,
-    *,
-    mount_static: bool = True,
-) -> FastAPI:
+def create_app(runtime: AppRuntime | None = None) -> FastAPI:
     app_runtime = runtime or create_runtime()
 
     @asynccontextmanager
@@ -76,13 +71,5 @@ def create_app(
     application.include_router(assistant_router)
     application.include_router(system_router)
     application.include_router(push_router)
-
-    web_root = app_runtime.root / "web"
-    if mount_static and web_root.exists():
-        application.mount(
-            "/",
-            NoCacheStaticFiles(directory=str(web_root), html=True),
-            name="web",
-        )
 
     return application

@@ -1,10 +1,11 @@
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from unittest import TestCase
 
 from fastapi.testclient import TestClient
 
 from backend.app import create_app
-from backend.runtime import AppRuntime
+from backend.runtime import AppRuntime, create_runtime
 from providers.base import Metrics, Provider
 from providers.evn import EvnTariff
 
@@ -87,9 +88,7 @@ class ApiSmokeTests(TestCase):
             store=FakeStore(),  # type: ignore[arg-type]
             tariff=EvnTariff(),
         )
-        self.client_context = TestClient(
-            create_app(runtime, mount_static=False)
-        )
+        self.client_context = TestClient(create_app(runtime))
         self.client = self.client_context.__enter__()
 
     def tearDown(self) -> None:
@@ -129,6 +128,21 @@ class ApiSmokeTests(TestCase):
         self.assertEqual(hourly["currency"], "VND")
         self.assertEqual(len(hourly["hours"]), 24)
         self.assertIsNone(hourly["marginal"])  # no purchase data in the current cycle
+
+
+class BackendEntryPointTests(TestCase):
+    def test_root_ignores_legacy_static_files(self) -> None:
+        root = Path(self.enterContext(TemporaryDirectory()))
+        legacy_web = root / "web"
+        legacy_web.mkdir()
+        (legacy_web / "index.html").write_text("<head><title>Home Solar</title></head>", encoding="utf-8")
+
+        runtime = create_runtime({"source": "mock"}, root)
+        client = self.enterContext(TestClient(create_app(runtime)))
+        response = client.get("/")
+
+        self.assertEqual(response.status_code, 404)
+        self.assertEqual(response.json(), {"detail": "Not Found"})
 
 
 class ThrowingProvider(Provider):
@@ -172,9 +186,7 @@ class ApiParameterValidationTests(TestCase):
             store=FakeStore(),  # type: ignore[arg-type]
             tariff=EvnTariff(),
         )
-        self.client_context = TestClient(
-            create_app(runtime, mount_static=False)
-        )
+        self.client_context = TestClient(create_app(runtime))
         self.client = self.client_context.__enter__()
 
     def tearDown(self) -> None:
@@ -245,9 +257,7 @@ class ApiDayErrorHandlingTests(TestCase):
             store=FakeStore(),  # type: ignore[arg-type]
             tariff=EvnTariff(),
         )
-        self.client_context = TestClient(
-            create_app(runtime, mount_static=False)
-        )
+        self.client_context = TestClient(create_app(runtime))
         self.client = self.client_context.__enter__()
 
     def tearDown(self) -> None:
@@ -279,9 +289,7 @@ class ApiMetricsErrorHandlingTests(TestCase):
             store=FakeStore(),  # type: ignore[arg-type]
             tariff=EvnTariff(),
         )
-        self.client_context = TestClient(
-            create_app(runtime, mount_static=False)
-        )
+        self.client_context = TestClient(create_app(runtime))
         self.client = self.client_context.__enter__()
 
     def tearDown(self) -> None:
