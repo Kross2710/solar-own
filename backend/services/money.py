@@ -131,6 +131,35 @@ def _payback_eta(today: date, months_left: float) -> str | None:
         return None
 
 
+def _covered_days(rows: list[Row], key: str) -> set[str]:
+    """Days of month `key` (YYYY-MM) carrying both cons and buy readings."""
+    return {
+        row["day"]
+        for row in rows
+        if row["day"].startswith(key)
+        and row.get("cons") is not None
+        and row.get("buy") is not None
+    }
+
+
+def _solar_era_complete(rows: list[Row], key: str, first_day: str) -> bool:
+    """True when every day of month `key` from `first_day` on has cons and buy.
+
+    Grid-only days before the commissioning day inside the commissioning month
+    are filler and must not disqualify the month; genuine data gaps do.
+    """
+    month_start = date.fromisoformat(key + "-01")
+    start = max(month_start, date.fromisoformat(first_day))
+    end = (month_start.replace(day=28) + timedelta(days=4)).replace(day=1)
+    covered = _covered_days(rows, key)
+    day = start
+    while day < end:
+        if day.isoformat() not in covered:
+            return False
+        day += timedelta(days=1)
+    return True
+
+
 def payback_block(
     rows: list[Row],
     today: date,
@@ -143,9 +172,12 @@ def payback_block(
 ) -> dict[str, Any] | None:
     """Payback progress, or None when no investment amount is configured.
 
-    The pace is the average saving of finished months (the current month is
-    partial); without any finished month it falls back to this cycle's projection,
-    then to total / months.
+    The pace is the average saving of months from the first day solar
+    self-consumption is observed on whose solar-era days are fully covered by
+    data. Earlier months are pre-commissioning grid data (cons == buy, ~0
+    saved) and gapped months understate the steady-state pace; averaging them
+    in stretches the payback ETA (SOLAR-P1-0001). Without any finished month it
+    falls back to this cycle's projection, then total / months.
     """
     if invest_total <= 0:
         return None
@@ -153,12 +185,25 @@ def payback_block(
     recovered = total_saved
     remaining = max(0.0, invest_total - recovered)
     current_month = today.strftime("%Y-%m")
-    done_savings = [
-        month["saved"]
-        for key, month in months.items()
-        if month["has"] and key != current_month
+    selfuse_days = [
+        row["day"]
+        for row in rows
+        if row.get("cons") is not None and (row.get("cons") or 0) > (row.get("buy") or 0)
     ]
-    data_months = sum(1 for month in months.values() if month["has"])
+    first_selfuse_day = min(selfuse_days) if selfuse_days else None
+    # The "solar era" of the data: months on/after the first self-consuming day.
+    post_commission = {
+        key: month
+        for key, month in months.items()
+        if month["has"] and first_selfuse_day is not None and key >= first_selfuse_day[:7]
+    }
+    done_savings = []
+    for key, month in post_commission.items():
+        if key == current_month:
+            continue
+        if first_selfuse_day and _solar_era_complete(rows, key, first_selfuse_day):
+            done_savings.append(month["saved"])
+    data_months = len(post_commission)
 
     if done_savings:
         avg_month = sum(done_savings) / len(done_savings)
@@ -178,10 +223,13 @@ def payback_block(
     active = tariff.at(today)
     completed = []
     for key, month in months.items():
-        first = date.fromisoformat(key + "-01")
-        expected_days = calendar.monthrange(first.year, first.month)[1]
-        covered = {row["day"] for row in rows if row["day"].startswith(key) and row.get("cons") is not None and row.get("buy") is not None}
-        if key < current_month and len(covered) == expected_days:
+        if key not in post_commission:
+            continue
+        if (
+            key < current_month
+            and first_selfuse_day
+            and _solar_era_complete(rows, key, first_selfuse_day)
+        ):
             completed.append(active.savings(month["cons"], month["buy"]))
     scenarios = []
     for name, rate in [("completed_months_at_current_tariff", sum(completed)/len(completed) if completed else 0),
@@ -203,7 +251,9 @@ def payback_block(
         "avg_month": round(avg_month),
         "months_left": None if months_left is None else round(months_left, 1),
         "eta": eta,
-        "commissioned": rows[0]["day"] if rows else None,
+        # First day solar self-consumption is observed, not the data-window start:
+        # pre-commissioning grid rows would otherwise mislabel the commissioning date.
+        "commissioned": first_selfuse_day or (rows[0]["day"] if rows else None),
         "data_months": data_months,
         # Less than a full year (incl. rainy season) -> the estimate is optimistic.
         "low_confidence": data_months < 12,
