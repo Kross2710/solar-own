@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import asyncio
+import threading
 from datetime import datetime
-from typing import Any
+from typing import Any, Callable
 
 from backend.services.day_ahead import build_day_ahead
 from backend.runtime import AppRuntime
@@ -22,6 +23,46 @@ MIN_TRAINING_DAYS = 20
 def _location(runtime: AppRuntime) -> tuple[float | None, float | None]:
     latest = runtime.latest or {}
     return latest.get("lat"), latest.get("lon")
+
+
+async def _run_off_loop(func: Callable[..., Any], *args: Any) -> Any:
+    """Run a CPU-bound callable on a dedicated daemon thread and await its result.
+
+    uvicorn >= 0.49 on Python 3.12+ exits through asyncio.run, whose cleanup joins the
+    loop's DEFAULT thread-pool executor. CPU-bound work submitted there (fit,
+    backtest_for) therefore blocks process exit for its remaining duration -- past
+    timeout_graceful_shutdown, until systemd SIGKILLs the service (SOLAR-P3-0006).
+    A daemon thread owned by the app is never joined at exit: either the call completes
+    and reports its result, or shutdown abandons it mid-flight and the process exits
+    within the grace bound. Both workloads are read-only (fit trains from a snapshot of
+    rows, backtest_for only scores), so abandonment cannot corrupt state; the next start
+    simply retrains.
+    """
+    loop = asyncio.get_running_loop()
+    future: asyncio.Future[Any] = loop.create_future()
+
+    def _settle(setter: Callable[[Any], None], value: Any) -> None:
+        try:
+            setter(value)
+        except asyncio.InvalidStateError:
+            pass  # the awaiting task was cancelled: nobody is left to receive it
+
+    def _deliver(setter: Callable[[Any], None], value: Any) -> None:
+        try:
+            loop.call_soon_threadsafe(_settle, setter, value)
+        except RuntimeError:
+            pass  # loop already closed (shutdown abandoned this thread)
+
+    def _work() -> None:
+        try:
+            result = func(*args)
+        except BaseException as error:  # re-raised inside the awaiting coroutine
+            _deliver(future.set_exception, error)
+        else:
+            _deliver(future.set_result, result)
+
+    threading.Thread(target=_work, daemon=True, name=f"cpu-bound:{getattr(func, '__name__', 'work')}").start()
+    return await future
 
 
 async def refresh_forecast(runtime: AppRuntime) -> bool:
@@ -69,9 +110,9 @@ async def refresh_forecast(runtime: AppRuntime) -> bool:
     except Exception as error:
         print(f"  [forecast] forecast error: {type(error).__name__}: {error}", flush=True)
 
-    # Training is CPU-bound (numpy + sklearn bake-off): keep it off the event loop.
-    loop = asyncio.get_running_loop()
-    ok = await loop.run_in_executor(None, forecaster.fit, store.training_rows(), today)
+    # Training is CPU-bound (numpy + sklearn bake-off): keep it off the event loop
+    # and off the default executor asyncio.run joins at shutdown (_run_off_loop).
+    ok = await _run_off_loop(forecaster.fit, store.training_rows(), today)
     if ok:
         quality = forecaster.quality
         print(
@@ -171,8 +212,7 @@ async def build_accuracy(runtime: AppRuntime, model: str | None = None) -> dict[
             task.add_done_callback(finished)
         return {"ready": False, "reason": "forecast_not_ready"}
     name = model or runtime.forecaster.model_name
-    loop = asyncio.get_running_loop()
-    result = await loop.run_in_executor(None, runtime.forecaster.backtest_for, name)
+    result = await _run_off_loop(runtime.forecaster.backtest_for, name)
     if result is None:
         return {"ready": False, "reason": "unknown_model"}
     return {"ready": True, **result}

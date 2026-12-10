@@ -15,6 +15,7 @@ from backend.api.history import router as history_router
 from backend.api.metrics import router as metrics_router
 from backend.api.optimization import router as optimization_router
 from backend.api.push import router as push_router
+from backend.api.system import background_tasks as system_background_tasks
 from backend.api.system import router as system_router
 from backend.runtime import AppRuntime, create_runtime
 from backend.services.collector import close_providers, poll_loop
@@ -40,9 +41,17 @@ def create_app(runtime: AppRuntime | None = None) -> FastAPI:
         try:
             yield
         finally:
-            for task in tasks:
+            # Tasks spawned after startup are cancelled here too: left out, they would
+            # only be cancelled by asyncio.run's cleanup after the loop already stopped
+            # -- past the graceful-shutdown bound (SOLAR-P3-0006). The forecast init
+            # task (accuracy_init_task) and manual-sync tasks are included so shutdown
+            # waits for no training thread: they are read-only, next start retrains.
+            late = list(system_background_tasks())
+            if app_runtime.accuracy_init_task is not None:
+                late.append(app_runtime.accuracy_init_task)
+            for task in (*tasks, *late):
                 task.cancel()
-            await asyncio.gather(*tasks, return_exceptions=True)
+            await asyncio.gather(*tasks, *late, return_exceptions=True)
             await close_providers(app_runtime)
 
     application = FastAPI(

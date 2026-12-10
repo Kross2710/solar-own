@@ -24,6 +24,11 @@ MANUAL_SYNC_GAP_SECONDS = 120
 _background: set[asyncio.Task] = set()
 
 
+def background_tasks() -> list[asyncio.Task]:
+    """Snapshot of the post-startup tasks (manual syncs) so the lifespan can cancel them too."""
+    return list(_background)
+
+
 def _seconds_since(iso: str | None) -> float | None:
     if not iso:
         return None
