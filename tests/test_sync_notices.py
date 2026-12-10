@@ -213,6 +213,44 @@ class NoticeTests(TempStoreCase):
         notices_service.check_offline(runtime, watch, later)
         self.assertEqual(self._kinds(later), [])
 
+    def test_offline_notice_renews_while_outage_continues(self) -> None:
+        # SOLAR-P2-0004: an outage longer than OFFLINE_TTL must keep the notice active.
+        # Re-asserting with the same dkey used to be dropped by INSERT OR IGNORE, so the
+        # refreshed expires never landed and the notice silently vanished mid-outage.
+        runtime = self._runtime(status="offline")
+        watch = notices_service.OfflineWatch()
+
+        self.assertEqual(notices_service.check_offline(runtime, watch, self.now), 0)
+        added_at = self.now + timedelta(minutes=notices_service.OFFLINE_MINUTES + 1)
+        self.assertEqual(notices_service.check_offline(runtime, watch, added_at), 1)
+
+        # A notice from another rule must survive the renewals untouched.
+        other_expires = (self.now + timedelta(days=2)).strftime("%Y-%m-%dT%H:%M")
+        self.store.notice_add("night_load_high", "2026-09-19", "warn", {}, other_expires)
+
+        # Re-check every 15 min (notices_loop cadence) for 2+ TTLs: the offline notice
+        # stays active with a future expires at every check point.
+        moment = added_at
+        for _ in range(int(2 * notices_service.OFFLINE_TTL / timedelta(minutes=15)) + 1):
+            moment += timedelta(minutes=15)
+            self.assertEqual(notices_service.check_offline(runtime, watch, moment), 0)
+            stamp = moment.strftime("%Y-%m-%dT%H:%M")
+            offline = [n for n in self.store.notices_recent(50, active_at=stamp) if n["kind"] == "offline"]
+            self.assertEqual(len(offline), 1)
+            self.assertGreater(offline[0]["expires"], stamp)
+
+        # Dedupe kept: one outage stays one row (no per-day flood), other rules untouched.
+        rows = self.store.notices_recent(50)
+        self.assertEqual(len([n for n in rows if n["kind"] == "offline"]), 1)
+        other = [n for n in rows if n["kind"] == "night_load_high"]
+        self.assertEqual(other[0]["expires"], other_expires)
+
+        # Back online: the renewed notice is dismissed like before.
+        runtime.latest = {"status": "online"}
+        notices_service.check_offline(runtime, watch, moment)
+        stamp = moment.strftime("%Y-%m-%dT%H:%M")
+        self.assertEqual([n for n in self.store.notices_recent(50, active_at=stamp) if n["kind"] == "offline"], [])
+
     def _evn_failure(self, since: datetime,
                      error: str = "RuntimeError: EVN login thất bại") -> AppRuntime:
         runtime = self._runtime()
