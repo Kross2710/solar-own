@@ -344,6 +344,9 @@ def compute_money(
     months, total_saved = monthly_savings(rows, tariff, start_day)
 
     # Previous cycle cut at the same number of elapsed days, so day N is compared with day N.
+    # When the previous cycle is shorter than the current elapsed days (month-length
+    # transition), the cut clamps to the previous cycle's last day; `days` then reports
+    # the REAL window length, not days_elapsed (SOLAR-P3-0004).
     prev_start, _, _, prev_end = cycle_bounds(cycle_start - timedelta(days=1), start_day)
     prev_cut = prev_start + timedelta(days=days_elapsed - 1)
     if prev_cut >= prev_end:
@@ -362,7 +365,7 @@ def compute_money(
         "projected_tier": tier_ladder(tariff.at(cycle_end - timedelta(days=1)), proj_buy),
         "prev_cycle": {
             "start": prev_start_iso,
-            "days": days_elapsed,
+            "days": (prev_cut - prev_start).days + 1,
             "has": any(row.get("buy") is not None for row in prev_rows),
             "buy_kwh": round(prev_buy, 1),
             "bill": round(prev_bill),
