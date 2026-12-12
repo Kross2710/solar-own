@@ -15,6 +15,52 @@ if TYPE_CHECKING:
 Row = dict[str, Any]
 
 
+def _pricing_at(tariff: EvnTariff, day: date) -> EvnTariff:
+    """Tariff snapshot for `day` (SOLAR-P3-0003 coverage hardening).
+
+    A custom schedule whose first entry is newer than `day` has no coverage
+    for it and EvnTariff.at() raises; price with the earliest configured
+    entry instead so a config gap cannot kill the whole Money tab. The
+    default schedule (entry from 0001-01-01) always covers, so default
+    behaviour is unchanged.
+    """
+    try:
+        return tariff.at(day)
+    except ValueError:
+        if not tariff.schedule:
+            raise
+        return tariff.at(min(entry[0] for entry in tariff.schedule))
+
+
+def _period_spend(tariff: EvnTariff, kwh: float, start: date, end: date) -> float:
+    """period_cost with the same earliest-entry fallback as _pricing_at.
+
+    period_cost resolves at() per quota cut inside [start, end); a period
+    starting before the first configured entry falls back to pricing the
+    whole period at the earliest entry.
+    """
+    try:
+        return tariff.period_cost(kwh, start, end)
+    except ValueError:
+        if not tariff.schedule:
+            raise
+        return tariff.at(min(entry[0] for entry in tariff.schedule)).period_cost(kwh, start, end)
+
+
+def _period_info(tariff: EvnTariff, start: date, end: date) -> dict:
+    """period_info with the same earliest-entry fallback (SOLAR-P3-0003).
+
+    period_info resolves at(end - 1d); a schedule starting after the cycle
+    (future-only config) falls back to the earliest entry's snapshot.
+    """
+    try:
+        return tariff.period_info(start, end)
+    except ValueError:
+        if not tariff.schedule:
+            raise
+        return tariff.at(min(entry[0] for entry in tariff.schedule)).period_info(start, end)
+
+
 def cycle_bounds(today: date, start_day: int) -> tuple[date, int, int, date]:
     """Return (cycle_start, days_in_cycle, days_elapsed, cycle_end) of the EVN billing cycle.
 
@@ -162,7 +208,10 @@ def monthly_savings(
         end = _cycle_end_for(start, cycle_start_day)
         month["start"] = start.isoformat()
         month["end"] = end.isoformat()
-        month["saved"] = tariff.period_savings(month["cons"], month["buy"], start, end)
+        month["saved"] = (
+            _period_spend(tariff, month["cons"], start, end)
+            - _period_spend(tariff, month["buy"], start, end)
+        )
     total_saved = sum(month["saved"] for month in months.values() if month["has"])
     return months, total_saved
 
@@ -267,7 +316,7 @@ def payback_block(
         eta = _payback_eta(today, months_left)
 
     # Forward scenarios hold today's tariff/VAT fixed; historical recovery stays dated.
-    active = tariff.at(today)
+    active = _pricing_at(tariff, today)
     completed = []
     for key, month in months.items():
         if key not in post_commission:
@@ -326,11 +375,11 @@ def compute_money(
     proj_buy, proj_cons, bill_lo, bill_hi, proj_method = project_cycle_spend(
         cycle_buy, cycle_cons, days_in_cycle, days_elapsed
     )
-    bill_now = tariff.period_cost(cycle_buy, cycle_start, cycle_end)
-    bill_proj = tariff.period_cost(proj_buy, cycle_start, cycle_end)
-    without_solar_now = tariff.period_cost(cycle_cons, cycle_start, cycle_end)
-    without_solar_proj = tariff.period_cost(proj_cons, cycle_start, cycle_end)
-    active = tariff.at(today)
+    bill_now = _period_spend(tariff, cycle_buy, cycle_start, cycle_end)
+    bill_proj = _period_spend(tariff, proj_buy, cycle_start, cycle_end)
+    without_solar_now = _period_spend(tariff, cycle_cons, cycle_start, cycle_end)
+    without_solar_proj = _period_spend(tariff, proj_cons, cycle_start, cycle_end)
+    active = _pricing_at(tariff, today)
     marginal_cons = active.marginal(cycle_cons or proj_cons or 1)
     marginal_buy = active.marginal(cycle_buy or proj_buy or 1)
 
@@ -339,7 +388,7 @@ def compute_money(
     if today_row and today_row.get("cons") is not None:
         selfuse = max(0.0, (today_row.get("cons") or 0) - (today_row.get("buy") or 0))
         today_selfuse = round(selfuse, 1)
-        today_saved = round(without_solar_now - tariff.period_cost(max(0, cycle_cons - selfuse), cycle_start, cycle_end))
+        today_saved = round(without_solar_now - _period_spend(tariff, max(0, cycle_cons - selfuse), cycle_start, cycle_end))
 
     months, total_saved = monthly_savings(rows, tariff, start_day)
 
@@ -354,15 +403,15 @@ def compute_money(
     prev_start_iso, prev_cut_iso = prev_start.isoformat(), prev_cut.isoformat()
     prev_rows = [row for row in rows if prev_start_iso <= row["day"] <= prev_cut_iso]
     prev_buy = sum(row.get("buy") or 0 for row in prev_rows)
-    prev_bill = tariff.period_cost(prev_buy, prev_start, prev_end)
+    prev_bill = _period_spend(tariff, prev_buy, prev_start, prev_end)
 
     return {
         "currency": currency,
         "marginal_cons": round(marginal_cons),
         "marginal_buy": round(marginal_buy),
-        "tariff": tariff.period_info(cycle_start, cycle_end),
+        "tariff": _period_info(tariff, cycle_start, cycle_end),
         "tier": tier_ladder(active, cycle_buy),
-        "projected_tier": tier_ladder(tariff.at(cycle_end - timedelta(days=1)), proj_buy),
+        "projected_tier": tier_ladder(_pricing_at(tariff, cycle_end - timedelta(days=1)), proj_buy),
         "prev_cycle": {
             "start": prev_start_iso,
             "days": (prev_cut - prev_start).days + 1,
@@ -497,7 +546,7 @@ def evn_bill_block(
         for row in period_rows
     )
     est_reliable = has_first_day and len(buy_days) >= days_in_period - 1
-    est_amount = tariff.period_cost(cycle_buy, start, end) if buy_days else None
+    est_amount = _period_spend(tariff, cycle_buy, start, end) if buy_days else None
 
     diff_pct = None
     if est_reliable and est_amount and bill.get("amount"):
