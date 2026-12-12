@@ -46,6 +46,9 @@ class FakeStore:
     def daily_full(self, days: int) -> list[dict]:
         return self.rows[-days:]
 
+    def daily_count(self) -> int:
+        return len(self.rows)
+
     def hourly_profile(self, days: int) -> list[dict]:
         return [{"hour": h, "pv": 0, "load": 500, "grid": 500, "n": 1} for h in range(24)]
 

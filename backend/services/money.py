@@ -432,7 +432,12 @@ def build_money(runtime: "AppRuntime", today: date) -> dict[str, Any]:
     """The /api/money payload: compute_money plus the real EVN bill blocks."""
     evn_config = runtime.config.get("evn") or {}
     investment = runtime.config.get("investment") or {}
-    rows = runtime.store.daily_full(400)
+    # Cumulative labels (Total savings, payback.recovered/pct) must span the whole
+    # history: a fixed 400-day window undercounted stores older than that and the
+    # displayed total plateaued as the window slid (SOLAR-P2-0001). Cycle/today
+    # math filters rows by date anyway, so only the all-time aggregates change.
+    # Same all-time idiom as the assistant's cycle report.
+    rows = runtime.store.daily_full(max(400, runtime.store.daily_count()))
 
     result = compute_money(
         rows,
