@@ -97,18 +97,56 @@ def project_cycle_spend(
     return cycle_buy * factor, cycle_cons * factor, None, None, "flat"
 
 
+def _cycle_start_for(day: date, start_day: int) -> date:
+    """First day of the billing cycle containing `day` (start day clamped to short months)."""
+    anchor = min(start_day, calendar.monthrange(day.year, day.month)[1])
+    if day.day >= anchor:
+        return day.replace(day=anchor)
+    year, month = (day.year, day.month - 1) if day.month > 1 else (day.year - 1, 12)
+    return day.replace(
+        year=year,
+        month=month,
+        day=min(start_day, calendar.monthrange(year, month)[1]),
+    )
+
+
+def _cycle_end_for(cycle_start: date, start_day: int) -> date:
+    """Exclusive end of the cycle starting at `cycle_start` (start day clamped to short months)."""
+    year, month = (
+        (cycle_start.year, cycle_start.month + 1)
+        if cycle_start.month < 12
+        else (cycle_start.year + 1, 1)
+    )
+    return cycle_start.replace(
+        year=year,
+        month=month,
+        day=min(start_day, calendar.monthrange(year, month)[1]),
+    )
+
+
 def monthly_savings(
     rows: list[Row],
     tariff: EvnTariff,
+    cycle_start_day: int = 1,
 ) -> tuple[dict[str, dict[str, Any]], float]:
-    """Group cons/buy per calendar month and sum the savings.
+    """Group cons/buy per billing period and sum the savings.
 
-    Tiers reset monthly, so savings are computed per month, never on the grand total.
+    Tier quotas reset every period, so savings are computed per period, never
+    on the grand total. With cycle_start_day=1 (the default) periods are
+    calendar months keyed "YYYY-MM" exactly as before; with any other start day
+    the grouping follows the real EVN billing cycle [start_day -> start_day)
+    and keys are cycle-start ISO dates (SOLAR-P2-0002 — calendar grouping
+    misaligned tier resets with the user's actual billing cycle). Every entry
+    carries its resolved "start"/"end" bounds so consumers never re-derive them.
     """
     months: dict[str, dict[str, Any]] = {}
     for row in rows:
+        if cycle_start_day == 1:
+            key = row["day"][:7]
+        else:
+            key = _cycle_start_for(date.fromisoformat(row["day"]), cycle_start_day).isoformat()
         month = months.setdefault(
-            row["day"][:7], {"cons": 0.0, "buy": 0.0, "has": False}
+            key, {"cons": 0.0, "buy": 0.0, "has": False}
         )
         if row.get("cons") is not None or row.get("buy") is not None:
             month["cons"] += row.get("cons") or 0
@@ -116,8 +154,14 @@ def monthly_savings(
             month["has"] = True
 
     for key, month in months.items():
-        start = date.fromisoformat(key + "-01")
-        end = (start.replace(day=28) + timedelta(days=4)).replace(day=1)
+        start = (
+            date.fromisoformat(key + "-01")
+            if cycle_start_day == 1
+            else date.fromisoformat(key)
+        )
+        end = _cycle_end_for(start, cycle_start_day)
+        month["start"] = start.isoformat()
+        month["end"] = end.isoformat()
         month["saved"] = tariff.period_savings(month["cons"], month["buy"], start, end)
     total_saved = sum(month["saved"] for month in months.values() if month["has"])
     return months, total_saved
@@ -131,27 +175,28 @@ def _payback_eta(today: date, months_left: float) -> str | None:
         return None
 
 
-def _covered_days(rows: list[Row], key: str) -> set[str]:
-    """Days of month `key` (YYYY-MM) carrying both cons and buy readings."""
+def _covered_days(rows: list[Row], start_iso: str, end_iso: str) -> set[str]:
+    """Days of period [start, end) carrying both cons and buy readings."""
     return {
         row["day"]
         for row in rows
-        if row["day"].startswith(key)
+        if start_iso <= row["day"] < end_iso
         and row.get("cons") is not None
         and row.get("buy") is not None
     }
 
 
-def _solar_era_complete(rows: list[Row], key: str, first_day: str) -> bool:
-    """True when every day of month `key` from `first_day` on has cons and buy.
+def _solar_era_complete(
+    rows: list[Row], start_iso: str, end_iso: str, first_day: str
+) -> bool:
+    """True when every day of period [start, end) from `first_day` on has cons and buy.
 
-    Grid-only days before the commissioning day inside the commissioning month
-    are filler and must not disqualify the month; genuine data gaps do.
+    Grid-only days before the commissioning day inside the commissioning period
+    are filler and must not disqualify the period; genuine data gaps do.
     """
-    month_start = date.fromisoformat(key + "-01")
-    start = max(month_start, date.fromisoformat(first_day))
-    end = (month_start.replace(day=28) + timedelta(days=4)).replace(day=1)
-    covered = _covered_days(rows, key)
+    start = max(date.fromisoformat(start_iso), date.fromisoformat(first_day))
+    end = date.fromisoformat(end_iso)
+    covered = _covered_days(rows, start_iso, end_iso)
     day = start
     while day < end:
         if day.isoformat() not in covered:
@@ -184,14 +229,14 @@ def payback_block(
 
     recovered = total_saved
     remaining = max(0.0, invest_total - recovered)
-    current_month = today.strftime("%Y-%m")
+    today_iso = today.isoformat()
     selfuse_days = [
         row["day"]
         for row in rows
         if row.get("cons") is not None and (row.get("cons") or 0) > (row.get("buy") or 0)
     ]
     first_selfuse_day = min(selfuse_days) if selfuse_days else None
-    # The "solar era" of the data: months on/after the first self-consuming day.
+    # The "solar era" of the data: periods on/after the first self-consuming day.
     post_commission = {
         key: month
         for key, month in months.items()
@@ -199,9 +244,11 @@ def payback_block(
     }
     done_savings = []
     for key, month in post_commission.items():
-        if key == current_month:
-            continue
-        if first_selfuse_day and _solar_era_complete(rows, key, first_selfuse_day):
+        if month["end"] > today_iso:
+            continue  # period (calendar month or billing cycle) still running
+        if first_selfuse_day and _solar_era_complete(
+            rows, month["start"], month["end"], first_selfuse_day
+        ):
             done_savings.append(month["saved"])
     data_months = len(post_commission)
 
@@ -226,9 +273,9 @@ def payback_block(
         if key not in post_commission:
             continue
         if (
-            key < current_month
+            month["end"] <= today_iso
             and first_selfuse_day
-            and _solar_era_complete(rows, key, first_selfuse_day)
+            and _solar_era_complete(rows, month["start"], month["end"], first_selfuse_day)
         ):
             completed.append(active.savings(month["cons"], month["buy"]))
     scenarios = []
@@ -294,7 +341,7 @@ def compute_money(
         today_selfuse = round(selfuse, 1)
         today_saved = round(without_solar_now - tariff.period_cost(max(0, cycle_cons - selfuse), cycle_start, cycle_end))
 
-    months, total_saved = monthly_savings(rows, tariff)
+    months, total_saved = monthly_savings(rows, tariff, start_day)
 
     # Previous cycle cut at the same number of elapsed days, so day N is compared with day N.
     prev_start, _, _, prev_end = cycle_bounds(cycle_start - timedelta(days=1), start_day)
@@ -360,20 +407,52 @@ def compute_money(
     }
 
 
+def _bill_period(cycle: str, start_day: int) -> tuple[date, date]:
+    """(start, end) of the billing cycle a portal bill label 'YYYY-MM' refers to.
+
+    Convention (same as providers/report.py): the label is the calendar month of
+    the cycle START, so the period is [anchor(month) -> anchor(month+1)) with the
+    anchor clamped to short months. With start_day=1 the period is the calendar
+    month itself.
+    """
+    start = date(int(cycle[:4]), int(cycle[5:7]), 1)
+    start = start.replace(
+        day=min(start_day, calendar.monthrange(start.year, start.month)[1])
+    )
+    return start, _cycle_end_for(start, start_day)
+
+
+def _bill_closed(cycle: str, today: date, start_day: int) -> bool:
+    """True when the cycle period of `cycle` has fully elapsed as of `today`.
+
+    With start_day=1 this is the original string comparison (no parsing, byte-identical
+    behaviour); otherwise the resolved period end is compared against today (SOLAR-P2-0002).
+    """
+    if start_day == 1:
+        return cycle < today.strftime("%Y-%m")
+    try:
+        return _bill_period(cycle, start_day)[1] <= today
+    except ValueError:
+        return False
+
+
 def evn_bill_history(
     bills: list[Row],
     today: date,
     limit: int = 13,
+    cycle_start_day: int = 1,
 ) -> list[dict[str, Any]]:
     """Real EVN bills of the latest closed cycles, oldest first.
 
     13 cycles by default so the latest bill can be compared with the same month last year.
+    Bill labels map to billing cycles via _bill_period; behaviour is unchanged
+    for cycle_start_day=1 users (SOLAR-P2-0002).
     """
-    current_cycle = today.strftime("%Y-%m")
     closed = [
         {"cycle": bill["cycle"], "amount": round(bill["amount"])}
         for bill in bills
-        if bill["cycle"] < current_cycle and bill.get("amount") is not None
+        if bill.get("amount") is not None
+        and _bill_closed(bill["cycle"], today, cycle_start_day)
     ]
     return closed[-limit:]
 
@@ -383,34 +462,38 @@ def evn_bill_block(
     rows: list[Row],
     tariff: EvnTariff,
     today: date,
+    cycle_start_day: int = 1,
 ) -> dict[str, Any] | None:
     """Real EVN bill of the latest closed cycle, compared with the dashboard estimate.
 
+    The estimate covers the same billing-cycle period the bill refers to (see
+    _bill_period); with cycle_start_day=1 that is the calendar month, so default
+    behaviour is unchanged (SOLAR-P2-0002).
     est_reliable is False when the cycle misses its first day or more than one day
     of data (e.g. the commissioning month); the UI then hides the diff badge.
     """
-    current_cycle = today.strftime("%Y-%m")
     closed = [
         bill
         for bill in bills
-        if bill["cycle"] < current_cycle and bill.get("amount") is not None
+        if bill.get("amount") is not None
+        and _bill_closed(bill["cycle"], today, cycle_start_day)
     ]
     if not closed:
         return None
 
     bill = closed[-1]
     cycle = bill["cycle"]
-    month_rows = [row for row in rows if row["day"][:7] == cycle]
-    buy_days = [row for row in month_rows if row.get("buy") is not None]
+    start, end = _bill_period(cycle, cycle_start_day)
+    start_iso, end_iso = start.isoformat(), end.isoformat()
+    period_rows = [row for row in rows if start_iso <= row["day"] < end_iso]
+    buy_days = [row for row in period_rows if row.get("buy") is not None]
     cycle_buy = sum(row.get("buy") or 0 for row in buy_days)
-    days_in_month = calendar.monthrange(int(cycle[:4]), int(cycle[5:7]))[1]
+    days_in_period = (end - start).days
     has_first_day = any(
-        row["day"] == f"{cycle}-01" and row.get("buy") is not None
-        for row in month_rows
+        row["day"] == start_iso and row.get("buy") is not None
+        for row in period_rows
     )
-    est_reliable = has_first_day and len(buy_days) >= days_in_month - 1
-    start = date.fromisoformat(cycle + "-01")
-    end = (start.replace(day=28) + timedelta(days=4)).replace(day=1)
+    est_reliable = has_first_day and len(buy_days) >= days_in_period - 1
     est_amount = tariff.period_cost(cycle_buy, start, end) if buy_days else None
 
     diff_pct = None
@@ -439,10 +522,11 @@ def build_money(runtime: "AppRuntime", today: date) -> dict[str, Any]:
     # Same all-time idiom as the assistant's cycle report.
     rows = runtime.store.daily_full(max(400, runtime.store.daily_count()))
 
+    start_day = int(evn_config.get("cycle_start_day", 1))
     result = compute_money(
         rows,
         runtime.tariff,
-        int(evn_config.get("cycle_start_day", 1)),
+        start_day,
         today,
         currency=runtime.config.get("currency") or "VND",
         invest_total=float(investment.get("total_vnd") or 0),
@@ -451,10 +535,10 @@ def build_money(runtime: "AppRuntime", today: date) -> dict[str, Any]:
         bills = runtime.store.evn_bills_all()
     except Exception:
         bills = []
-    evn_bill = evn_bill_block(bills, rows, runtime.tariff, today)
+    evn_bill = evn_bill_block(bills, rows, runtime.tariff, today, start_day)
     if evn_bill:
         result["evn_bill"] = evn_bill
-    result["evn_history"] = evn_bill_history(bills, today)
+    result["evn_history"] = evn_bill_history(bills, today, cycle_start_day=start_day)
     try:
         result["solar_start"] = runtime.store.first_generation_day()
     except Exception:
