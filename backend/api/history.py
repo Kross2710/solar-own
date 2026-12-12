@@ -82,4 +82,11 @@ async def money(
     runtime: AppRuntime = Depends(get_runtime),
 ) -> JSONResponse:
     """EVN tiered savings + projected bill + the real EVN bill of the last closed cycle."""
-    return JSONResponse(build_money(runtime, datetime.datetime.now(VN_TZ).date()))
+    try:
+        return JSONResponse(build_money(runtime, datetime.datetime.now(VN_TZ).date()))
+    except Exception:
+        # Config-dependent failure (e.g. a tariff schedule gap the money layer
+        # cannot price): log server-side and return a diagnostic code instead
+        # of an opaque 500 — same pattern as /api/day.
+        logger.error("build_money failed", exc_info=True)
+        return JSONResponse({"error": "build_failed"})
