@@ -70,6 +70,23 @@ class PortalErrorStateTests(TestCase):
             asyncio.run(p.fetch_daily(date(2026, 12, 1), date(2026, 12, 15)))
         self.assertEqual(calls["login"], 2)  # 1 initial + 1 forced relogin, no more
 
+    def test_4xx_error_login_still_relogins_once(self) -> None:
+        # #67: a 4xx carrying state=error_login must still take the bounded
+        # re-login path — the r.is_error guard must not preempt it.
+        calls = {"login": 0}
+
+        def handler(request) -> httpx.Response:
+            if request.url.path.endswith("checkLG"):
+                calls["login"] += 1
+                return _login_ok(request)
+            return httpx.Response(401, json={"state": "error_login"})
+
+        p = _portal(handler)
+        with self.assertRaises(EvnPortalError) as ctx:
+            asyncio.run(p.fetch_daily(date(2026, 12, 1), date(2026, 12, 15)))
+        self.assertEqual(calls["login"], 2)
+        self.assertIn("error_login", str(ctx.exception))
+
     def test_success_state_still_parses_rows(self) -> None:
         # Guard against over-raising: a genuine success must parse as before.
         def handler(request) -> httpx.Response:
@@ -120,24 +137,26 @@ class NonJsonResponseTests(TestCase):
     a 5xx carrying {'state':'success'} was parsed as a success.
     """
 
-    def _handler(self, data_response):
+    def _handler(self, data_response_factory):
+        # Build a fresh Response per call — reusing one httpx.Response object
+        # across requests is fragile (#67).
         def handler(request):
             if request.url.path.endswith("checkLG"):
                 return _login_ok(request)
-            return data_response
+            return data_response_factory()
         return handler
 
     def test_html_body_raises_typed_error(self) -> None:
         # 200 + HTML (gateway error page): typed EvnPortalError, not JSONDecodeError
         p = _portal(self._handler(
-            httpx.Response(200, text="<html><body>502 Bad Gateway</body></html>")))
+            lambda: httpx.Response(200, text="<html><body>502 Bad Gateway</body></html>")))
         with self.assertRaises(EvnPortalError) as ctx:
             asyncio.run(p.fetch_daily(date(2026, 12, 1), date(2026, 12, 15)))
         self.assertIn("JSON", str(ctx.exception))
 
     def test_http_error_with_success_state_raises(self) -> None:
         # 500 + {'state':'success'} body: the HTTP error wins, data must not be returned
-        p = _portal(self._handler(httpx.Response(
+        p = _portal(self._handler(lambda: httpx.Response(
             500, json={"state": "success", "data": {
                 "sanluong_tungngay": [
                     {"ngayFull": "01/12/2026", "Tong": "5.00"}]}})))
