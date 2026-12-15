@@ -87,6 +87,17 @@ class EvnAuthError(RuntimeError):
     """
 
 
+class EvnPortalError(RuntimeError):
+    """Cổng EVN trả state lỗi không-phải-login (vd. 'error' khi sai mã KH,
+    form portal đổi, hoặc error_login còn lại sau khi đã login lại).
+
+    Nổi lên thay vì bị fetch_* nuốt thành kết quả rỗng: nếu không, evn_loop
+    tính là sync thành công, evn_last_error không được ghi và notice
+    evn_sync_dead không bao giờ bắn trong khi bảng ground-truth EVN đứng yên
+    (SOLAR-P3-0008).
+    """
+
+
 class EvnPortal:
     name = "evnhcmc"
 
@@ -119,7 +130,12 @@ class EvnPortal:
         raise EvnAuthError(f"EVN login thất bại: {j.get('alert') or j.get('state')}")
 
     async def _post(self, path: str, data: dict, _retry: bool = True) -> dict:
-        """POST form + tự login lại 1 lần nếu hết phiên (error_login)."""
+        """POST form + tự login lại 1 lần nếu hết phiên (error_login).
+
+        State lỗi không-phải-login (kể cả error_login còn lại sau khi đã login
+        lại) -> raise EvnPortalError thay vì trả JSON để fetch_* nuốt thành
+        kết quả rỗng (SOLAR-P3-0008).
+        """
         if not self._logged_in:
             await self.login()
         r = await self._client.post(self.base + path, data=data)
@@ -128,6 +144,11 @@ class EvnPortal:
             self._logged_in = False
             await self.login(force=True)
             return await self._post(path, data, _retry=False)
+        if j.get("state") != "success":
+            raise EvnPortalError(
+                f"EVN portal {path} trả state={j.get('state')!r}"
+                + (f": {j.get('alert')}" if j.get("alert") else "")
+            )
         return j
 
     # ---------- lấy dữ liệu (CHỈ kWh/chỉ số/tiền — không trường định danh) ----------
@@ -139,8 +160,6 @@ class EvnPortal:
             "input_denngay": to.strftime("%d/%m/%Y"),
         })
         out: dict = {}
-        if j.get("state") != "success":
-            return out
         for row in (j.get("data") or {}).get("sanluong_tungngay", []):
             day = _iso_day(row.get("ngayFull"))
             if not day:
@@ -154,8 +173,6 @@ class EvnPortal:
         j = await self._post("/Tracuu/ajax_dienNangTieuThuTheoKyHoaDon",
                              {"input_makh": self.customer_id})
         out: dict = {}
-        if j.get("state") != "success":
-            return out
         for row in (j.get("data") or {}).get("sanluong_hoadon", []):
             c = _cycle(row.get("NAME_FULL"))
             if not c:
@@ -169,8 +186,6 @@ class EvnPortal:
         j = await self._post("/Tracuu/ajax_ds_lichSuThanhToan",
                              {"input_makh": self.customer_id})
         out: dict = {}
-        if j.get("state") != "success":
-            return out
         for row in (j.get("data") or {}).get("ds_hoadon", []):
             try:
                 c = f"{int(row.get('NAM')):04d}-{int(row.get('THANG')):02d}"
