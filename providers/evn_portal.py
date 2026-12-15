@@ -122,7 +122,16 @@ class EvnPortal:
             return True
         r = await self._client.post(self.base + "/Dangnhap/checkLG",
                                     data={"u": self.username, "p": self.password})
-        j = r.json()
+        try:
+            j = r.json()
+        except ValueError as error:
+            # #66: HTML error page / body gateway -> lỗi typed EvnAuthError
+            # (giữ backoff auth chậm), không phải JSONDecodeError trần.
+            self._logged_in = False
+            raise EvnAuthError(
+                f"EVN login thất bại: response không-phải JSON"
+                f" (HTTP {r.status_code})"
+            ) from error
         if j.get("state") in ("success", "login"):
             self._logged_in = True
             return True
