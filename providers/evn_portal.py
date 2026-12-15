@@ -132,14 +132,23 @@ class EvnPortal:
     async def _post(self, path: str, data: dict, _retry: bool = True) -> dict:
         """POST form + tự login lại 1 lần nếu hết phiên (error_login).
 
-        State lỗi không-phải-login (kể cả error_login còn lại sau khi đã login
-        lại) -> raise EvnPortalError thay vì trả JSON để fetch_* nuốt thành
-        kết quả rỗng (SOLAR-P3-0008).
+        Response không-phải-JSON (HTML error page / body gateway) và mọi state
+        không phải success (kể cả error_login còn lại sau khi đã login lại)
+        -> raise EvnPortalError thay vì trả JSON để fetch_* nuốt thành kết quả
+        rỗng (SOLAR-P3-0008, #61). HTTP error (4xx/5xx) cũng raise, kể cả khi
+        body vẫn báo state=success — nhưng kiểm tra sau error_login để không
+        phá vỡ re-login hiện có.
         """
         if not self._logged_in:
             await self.login()
         r = await self._client.post(self.base + path, data=data)
-        j = r.json()
+        try:
+            j = r.json()
+        except ValueError as error:
+            raise EvnPortalError(
+                f"EVN portal {path} trả response không-phải JSON"
+                f" (HTTP {r.status_code})"
+            ) from error
         if j.get("state") == "error_login" and _retry:
             self._logged_in = False
             await self.login(force=True)
@@ -149,6 +158,8 @@ class EvnPortal:
                 f"EVN portal {path} trả state={j.get('state')!r}"
                 + (f": {j.get('alert')}" if j.get("alert") else "")
             )
+        if r.is_error:
+            raise EvnPortalError(f"EVN portal {path} trả HTTP {r.status_code}")
         return j
 
     # ---------- lấy dữ liệu (CHỈ kWh/chỉ số/tiền — không trường định danh) ----------

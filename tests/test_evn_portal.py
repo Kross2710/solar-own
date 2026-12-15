@@ -110,3 +110,37 @@ class SyncOnceErrorTests(TestCase):
         p = _portal(_error_handler)
         with self.assertRaises(EvnPortalError):
             asyncio.run(sync_service.evn_sync_once(runtime, p))
+
+
+class NonJsonResponseTests(TestCase):
+    """Issue #61: a non-JSON response or HTTP error must raise typed EvnPortalError.
+
+    The portal (unofficial, behind a proxy/gateway) can answer with an HTML error
+    page or a 5xx body; previously r.json() threw an untyped JSONDecodeError and
+    a 5xx carrying {'state':'success'} was parsed as a success.
+    """
+
+    def _handler(self, data_response):
+        def handler(request):
+            if request.url.path.endswith("checkLG"):
+                return _login_ok(request)
+            return data_response
+        return handler
+
+    def test_html_body_raises_typed_error(self) -> None:
+        # 200 + HTML (gateway error page): typed EvnPortalError, not JSONDecodeError
+        p = _portal(self._handler(
+            httpx.Response(200, text="<html><body>502 Bad Gateway</body></html>")))
+        with self.assertRaises(EvnPortalError) as ctx:
+            asyncio.run(p.fetch_daily(date(2026, 12, 1), date(2026, 12, 15)))
+        self.assertIn("JSON", str(ctx.exception))
+
+    def test_http_error_with_success_state_raises(self) -> None:
+        # 500 + {'state':'success'} body: the HTTP error wins, data must not be returned
+        p = _portal(self._handler(httpx.Response(
+            500, json={"state": "success", "data": {
+                "sanluong_tungngay": [
+                    {"ngayFull": "01/12/2026", "Tong": "5.00"}]}})))
+        with self.assertRaises(EvnPortalError) as ctx:
+            asyncio.run(p.fetch_daily(date(2026, 12, 1), date(2026, 12, 15)))
+        self.assertIn("500", str(ctx.exception))
