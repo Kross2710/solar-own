@@ -170,6 +170,15 @@ class LoginFailureTests(TestCase):
         self.assertTrue(asyncio.run(p.login()))
         self.assertTrue(p._logged_in)
 
+    def test_login_html_body_raises_typed_auth_error(self) -> None:
+        # #66: a non-JSON login response must raise typed EvnAuthError (slow
+        # auth backoff), not an untyped JSONDecodeError.
+        p = _portal(lambda request: httpx.Response(200, text="<html>gateway</html>"))
+        with self.assertRaises(EvnAuthError) as ctx:
+            asyncio.run(p.login())
+        self.assertIn("JSON", str(ctx.exception))
+        self.assertFalse(p._logged_in)
+
     def test_backoff_distinguishes_auth_from_portal_errors(self) -> None:
         self.assertEqual(sync_service._evn_backoff(EvnAuthError("x")),
                          sync_service.EVN_AUTH_BACKOFF)
