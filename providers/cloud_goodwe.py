@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import dataclasses
 import hashlib
 import json
 import time
@@ -435,7 +436,17 @@ class CloudGoodWeProvider(Provider):
             return metrics
         except Exception as error:
             if self._cache is not None:
-                return self._cache
+                # SOLAR-P2-0003: never serve the frozen cache as a healthy
+                # online reading. Keep the last-known values and the FROZEN
+                # timestamp (push.py's stale-age outage detection depends on
+                # it) but flag status=error, so the collector logs the outage,
+                # /api/status shows it and the DB records an error sample
+                # instead of a fake healthy one.
+                return dataclasses.replace(
+                    self._cache,
+                    status="error",
+                    error=f"{type(error).__name__}: {error}",
+                )
             return Metrics(
                 source="cloud",
                 status="error",
