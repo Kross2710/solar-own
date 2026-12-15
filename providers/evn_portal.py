@@ -168,7 +168,14 @@ class EvnPortal:
                 + (f": {j.get('alert')}" if j.get("alert") else "")
             )
         if r.is_error:
-            raise EvnPortalError(f"EVN portal {path} trả HTTP {r.status_code}")
+            # #68: body is always JSON here (guard above) and state=='success'
+            # (state check above); surface both plus any alert so logs show
+            # what the portal actually returned behind the HTTP code.
+            raise EvnPortalError(
+                f"EVN portal {path} trả HTTP {r.status_code}"
+                f" (state={j.get('state')!r})"
+                + (f": {j.get('alert')}" if j.get("alert") else "")
+            )
         return j
 
     # ---------- lấy dữ liệu (CHỈ kWh/chỉ số/tiền — không trường định danh) ----------

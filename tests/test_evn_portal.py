@@ -163,6 +163,9 @@ class NonJsonResponseTests(TestCase):
         with self.assertRaises(EvnPortalError) as ctx:
             asyncio.run(p.fetch_daily(date(2026, 12, 1), date(2026, 12, 15)))
         self.assertIn("500", str(ctx.exception))
+        # #68: the message carries the portal's own state so logs show what
+        # came back behind the HTTP code
+        self.assertIn("success", str(ctx.exception))
 
 
 class LoginFailureTests(TestCase):
