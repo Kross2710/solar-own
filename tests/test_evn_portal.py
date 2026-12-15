@@ -17,7 +17,7 @@ import httpx
 from backend.runtime import AppRuntime
 from backend.services import sync as sync_service
 from providers.evn import EvnTariff
-from providers.evn_portal import EvnPortal, EvnPortalError
+from providers.evn_portal import EvnAuthError, EvnPortal, EvnPortalError
 from providers.history import HistoryStore
 
 
@@ -144,3 +144,36 @@ class NonJsonResponseTests(TestCase):
         with self.assertRaises(EvnPortalError) as ctx:
             asyncio.run(p.fetch_daily(date(2026, 12, 1), date(2026, 12, 15)))
         self.assertIn("500", str(ctx.exception))
+
+
+class LoginFailureTests(TestCase):
+    """Issue #62: pin the login() failure path and the backoff class split.
+
+    A credential problem must stay EvnAuthError (slow auth backoff) and never
+    merge into EvnPortalError (transient backoff) — _evn_backoff keys off the
+    isinstance check, so a refactor that collapses the two classes would flip
+    retry behaviour silently.
+    """
+
+    def test_login_non_success_state_raises_auth_error(self) -> None:
+        def handler(request):
+            return httpx.Response(200, json={"state": "error", "alert": "sai tai khoan"})
+
+        p = _portal(handler)
+        with self.assertRaises(EvnAuthError) as ctx:
+            asyncio.run(p.login())
+        self.assertIn("sai tai khoan", str(ctx.exception))
+        self.assertFalse(p._logged_in)
+
+    def test_login_success_sets_flag(self) -> None:
+        p = _portal(_login_ok)
+        self.assertTrue(asyncio.run(p.login()))
+        self.assertTrue(p._logged_in)
+
+    def test_backoff_distinguishes_auth_from_portal_errors(self) -> None:
+        self.assertEqual(sync_service._evn_backoff(EvnAuthError("x")),
+                         sync_service.EVN_AUTH_BACKOFF)
+        self.assertEqual(sync_service._evn_backoff(EvnPortalError("x")),
+                         sync_service.EVN_TRANSIENT_BACKOFF)
+        self.assertNotEqual(sync_service.EVN_AUTH_BACKOFF,
+                            sync_service.EVN_TRANSIENT_BACKOFF)
