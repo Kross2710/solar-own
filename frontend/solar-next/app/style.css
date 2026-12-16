@@ -377,6 +377,7 @@ body{min-height:100dvh;display:flex;flex-direction:column;padding:env(safe-area-
 }
 
 .push-settings{margin-top:16px}.push-settings h2{margin:0;font-size:19px}.push-settings p{margin:8px 0;color:var(--muted)}
+.system-info{margin-top:16px}.system-info h2{margin:0;font-size:19px}.sys-grid{display:grid;grid-template-columns:1fr 1fr;gap:2px 28px;margin:12px 0 0}.sys-grid>div{display:flex;justify-content:space-between;align-items:baseline;gap:12px;border-bottom:1px solid var(--edge);padding:7px 0}.sys-grid dt{color:var(--muted);font-size:13px}.sys-grid dd{margin:0;font-weight:550;text-align:right}@media(max-width:700px){.sys-grid{grid-template-columns:1fr}}
 .push-actions{display:flex;gap:10px;align-items:end;flex-wrap:wrap;margin:14px 0 4px}.push-actions label{display:grid;gap:6px;max-width:100%}
 .push-actions input,.push-actions button{min-height:44px;border:1px solid var(--edge);border-radius:9px;padding:8px 12px;color:var(--text);background:var(--bg);font:inherit}
 .push-actions button{cursor:pointer}.push-actions button:first-of-type{color:#182016;background:var(--sun);font-weight:600}.push-actions button:disabled{opacity:.55;cursor:default}
