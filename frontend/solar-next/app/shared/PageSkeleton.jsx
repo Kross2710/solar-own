@@ -9,15 +9,15 @@ export default function PageSkeleton({title, type}) {
 
   return <main className="route-loading" aria-busy="true">
     {title && <div className="heading"><h1>{t(title)}</h1></div>}
-    <p className="loading-status" role="status">
-      <span className="loading-spinner" aria-hidden="true"/>
-      {t("Loading page…")}
-    </p>
-    <div className={`panel ${type === "overview" ? "skeleton-overview" : ""}`} aria-hidden="true">
-      {type === "calendar" && <div className="skeleton-grid">
+    <div className={`panel ${type === "overview" ? "skeleton-overview" : ""}`}>
+      <p className="loading-status" role="status">
+        <span className="loading-spinner" aria-hidden="true"/>
+        {t("Loading page…")}
+      </p>
+      {type === "calendar" && <div className="skeleton-grid" aria-hidden="true">
         {Array.from({length: 35}, (_, day) => <span key={day}/>)}
       </div>}
-      {type === "chart" && <div className="skeleton-chart">
+      {type === "chart" && <div className="skeleton-chart" aria-hidden="true">
         {chartHeights.map((height, month) => <span key={month} style={{height: `${height}%`}}/>)}
       </div>}
     </div>
