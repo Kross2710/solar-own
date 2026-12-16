@@ -42,9 +42,14 @@ def sync_window_months(rows: list[dict[str, Any]], today: date, full_months: int
     if not have:
         return full_months
 
+    # Zero-generation days (consumption recorded, kwh NULL) can never be backfilled:
+    # fetch_daily_history only returns pv > 0 days. Skip them when walking for holes
+    # instead of escalating the window forever (SOLAR-P3-0005).
+    zero_gen = {row["day"] for row in rows if row.get("kwh") is None and row.get("cons") is not None}
+
     day = date.fromisoformat(min(have))
     yesterday = today - timedelta(days=1)
-    while day <= yesterday and day.isoformat() in have:
+    while day <= yesterday and (day.isoformat() in have or day.isoformat() in zero_gen):
         day += timedelta(days=1)
     if day > yesterday:
         return MIN_WINDOW_MONTHS
