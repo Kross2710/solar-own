@@ -37,6 +37,7 @@ export function noticeView(notice, lang) {
                 return {title:"Nguồn EVN đã ngừng "+d.days+" ngày",detail:"Lý do lần cuối: "+d.error.slice(0,80)+". Bảng điều khiển vẫn chạy trên số liệu gần nhất.",ask:"Nguồn EVN ngừng gửi số liệu "+d.days+" ngày rồi. Tôi nên kiểm tra gì?"};
         }
     }
+    // #74: fmtMoney needs an explicit lang — its 1-arg fallback renders vi-VN "đ".
     switch (notice.kind) {
         case "offline":
             return {
@@ -55,17 +56,17 @@ export function noticeView(notice, lang) {
         case "bill_high":
             return {
                 icon: "fa-receipt",
-                title: `Bill heading to ~${fmtMoney(notice.data.proj)}`,
-                detail: `${notice.data.pct}% more than the last real EVN bill (${fmtMoney(notice.data.last)}).`,
-                ask: `This cycle's bill is heading to about ${fmtMoney(notice.data.proj)}, ${notice.data.pct}% more than the last EVN bill. Why, and what can I do?`,
+                title: `Bill heading to ~${fmtMoney(notice.data.proj, lang)}`,
+                detail: `${notice.data.pct}% more than the last real EVN bill (${fmtMoney(notice.data.last, lang)}).`,
+                ask: `This cycle's bill is heading to about ${fmtMoney(notice.data.proj, lang)}, ${notice.data.pct}% more than the last EVN bill. Why, and what can I do?`,
             };
         case "tier_ahead": {
             const when = notice.data.days_left != null ? `in about ${notice.data.days_left} days` : "before the cycle ends";
             return {
                 icon: "fa-arrow-trend-up",
                 title: `Tier ${notice.data.tier} price ${when}`,
-                detail: `At this pace, grid power goes from ${fmtMoney(notice.data.cur_price)} to ${fmtMoney(notice.data.price)}/kWh after ${fmtNum(notice.data.to_next_kwh)} more kWh.`,
-                ask: `I'm about ${fmtNum(notice.data.to_next_kwh)} kWh away from the ${fmtMoney(notice.data.price)}/kWh price. How can I stay below it this cycle?`,
+                detail: `At this pace, grid power goes from ${fmtMoney(notice.data.cur_price, lang)} to ${fmtMoney(notice.data.price, lang)}/kWh after ${fmtNum(notice.data.to_next_kwh)} more kWh.`,
+                ask: `I'm about ${fmtNum(notice.data.to_next_kwh)} kWh away from the ${fmtMoney(notice.data.price, lang)}/kWh price. How can I stay below it this cycle?`,
             };
         }
         case "wasted_sun_up":
