@@ -283,5 +283,14 @@
   "Test accepted by the push service. Check your notifications.": "Dịch vụ gửi đã nhận thông báo thử. Hãy kiểm tra thông báo trên thiết bị.",
   "Wait up to one minute before sending another test.": "Hãy đợi tối đa một phút trước khi gửi thử lại.",
   "This subscription expired. Enable notifications again.": "Đăng ký đã hết hạn. Hãy bật thông báo lại.",
-  "Could not send the test notification. Please try again.": "Không gửi được thông báo thử. Hãy thử lại."
+  "Could not send the test notification. Please try again.": "Không gửi được thông báo thử. Hãy thử lại.",
+  "System": "Hệ thống",
+  "Software version": "Phiên bản phần mềm",
+  "Started": "Bắt đầu lúc",
+  "Hostname": "Tên máy",
+  "Operating system": "Hệ điều hành",
+  "Load": "Tải",
+  "Memory": "Bộ nhớ",
+  "Disk free": "Dung lượng trống",
+  "Uptime": "Thời gian hoạt động"
 }
