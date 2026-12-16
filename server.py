@@ -48,5 +48,8 @@ if __name__ == "__main__":
         # #34: bound the graceful shutdown so uvicorn force-closes in-flight
         # requests (SEMS calls, satellite forecast, SSE /api/chat) within 5s
         # instead of waiting forever and getting SIGKILLed by systemd.
+        # SOLAR-P3-0006: that bound now also holds when training is mid-flight --
+        # forecast fit/backtest run on abandonable daemon threads, not on the
+        # default executor asyncio.run joins at exit (see services/forecast.py).
         timeout_graceful_shutdown=5,
     )

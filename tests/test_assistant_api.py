@@ -63,7 +63,7 @@ class AssistantApiTests(TestCase):
         )
         assistant_api._last_turn["at"] = None
         auth_api._write_limiter.hits.clear()
-        self.client_context = TestClient(create_app(self.runtime, mount_static=False))
+        self.client_context = TestClient(create_app(self.runtime))
         self.client = self.client_context.__enter__()
 
     def tearDown(self) -> None:

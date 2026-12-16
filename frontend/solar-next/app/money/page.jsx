@@ -67,7 +67,7 @@ function Dashboard({ data, t, lang, advanced }) {
     </div><div className="compare">
       <div><span>{t("Estimated grid bill so far")}</span><b>{money(cycle.bill_now)}</b></div>
       <div className="bill-track" aria-hidden="true"><i style={{ width: gridShare + "%" }} /></div>
-      <div><span>{t("Estimated bill without solar")}</span><b>{money(withoutSolar)}</b></div>
+      <div><span>{t("Estimated bill without solar so far")}</span><b>{money(withoutSolar)}</b></div>
     </div></section>
     <div className="money-stats">
       <section className="panel"><h2>{t("Saved today")}</h2><strong>{money(today?.saved)}</strong><small>{Number.isFinite(today?.selfuse_kwh) ? format(today.selfuse_kwh) + t(" kWh self-powered") : t("Daily reading unavailable")}</small></section>

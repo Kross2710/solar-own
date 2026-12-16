@@ -162,7 +162,7 @@ class PushTests(TestCase):
 
         runtime = create_runtime({"source": "mock"}, self.root)
         runtime.push_alerts = self.alerts
-        client = TestClient(create_app(runtime, mount_static=False))
+        client = TestClient(create_app(runtime))
         self.addCleanup(client.close)
         endpoint = "https://web.push.apple.com/test-subscription"
         public_key = ec.generate_private_key(ec.SECP256R1()).public_key()
