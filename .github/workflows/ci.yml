@@ -55,3 +55,7 @@ jobs:
       - name: Build frontend
         working-directory: frontend/solar-next
         run: npm run build
+
+      - name: Run JS unit tests
+        working-directory: frontend/solar-next
+        run: node --test tests/

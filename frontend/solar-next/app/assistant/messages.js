@@ -1,4 +1,4 @@
-import { fmtMoney, fmtNum, parseDateMonth } from "../shared/format";
+import { fmtMoney, fmtNum, parseDateMonth } from "../shared/format.js";
 const TOOL_LABELS = {
     get_day_detail: "Checking that day's hour-by-hour data…",
     get_daily_history: "Going through your daily history…",
