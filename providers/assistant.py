@@ -383,7 +383,10 @@ class Assistant:
 
     def _system_for(self, context: dict, lang: str) -> str:
         persona = PERSONA_EN if lang == "en" else PERSONA
-        if self.provider not in _OPENAI_PROVIDERS:
+        # Chỉ Gemini có code path wire tools (_call -> _gemini/_gemini_stream);
+        # hứa "có công cụ" với provider khác (ollama) khiến model bịa lời gọi
+        # tool mà không bao giờ nhận được (SOLAR-P3-0007).
+        if self.provider == "gemini":
             persona += _TOOL_GUIDANCE_EN if lang == "en" else _TOOL_GUIDANCE
         # nhãn khối dữ liệu theo cùng ngôn ngữ với persona (trước đây luôn VI kể cả chat EN)
         label = "SYSTEM DATA (JSON, real readings):" if lang == "en" else ""
