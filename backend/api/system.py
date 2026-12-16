@@ -5,12 +5,14 @@ from __future__ import annotations
 import asyncio
 import csv
 import io
+import json
 import os
 import platform
 import re
 import shutil
 import subprocess
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import Any
 
 from fastapi import APIRouter, Depends
@@ -58,6 +60,23 @@ def _detect_release() -> str:
 
 
 _RELEASE = _detect_release()
+
+
+_VERSION_FILE = Path(__file__).resolve().parents[2] / "version.json"
+
+
+def _read_semver(path: Path = _VERSION_FILE) -> str | None:
+    """SemVer from the repo-root version.json — the single source of truth,
+    bumped by release-please. A missing or malformed file yields None."""
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    version = data.get("version") if isinstance(data, dict) else None
+    return version if isinstance(version, str) and version else None
+
+
+_SEMVER = _read_semver()
 
 
 def _read_proc_first_float(path: str) -> float | None:
@@ -146,6 +165,7 @@ async def system() -> JSONResponse:
     uptime = _read_proc_first_float("/proc/uptime")
     return JSONResponse({
         "version": {
+            "semver": _SEMVER,
             "release": _RELEASE,
             "started_at": _STARTED_AT.isoformat(timespec="seconds"),
             "python": platform.python_version(),

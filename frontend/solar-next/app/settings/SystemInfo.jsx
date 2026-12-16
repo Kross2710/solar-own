@@ -19,7 +19,7 @@ export default function SystemInfo() {
   return <section className="panel system-info" aria-labelledby="system-title">
     <h2 id="system-title">{t("System")}</h2>
     <dl className="sys-grid">
-      <div><dt>{t("Software version")}</dt><dd>{version.release?version.release.slice(0,12):"—"}</dd></div>
+      <div><dt>{t("Software version")}</dt><dd>{version.semver?`v${version.semver}${version.release?` · ${version.release.slice(0,7)}`:""}`:(version.release?version.release.slice(0,12):"—")}</dd></div>
       <div><dt>{t("Started")}</dt><dd>{version.started_at?new Date(version.started_at).toLocaleString():"—"}</dd></div>
       <div><dt>Python</dt><dd>{version.python??"—"}</dd></div>
       <div><dt>{t("Hostname")}</dt><dd>{system.hostname??"—"}</dd></div>
