@@ -1,4 +1,5 @@
 "use client";
+import {useEffect} from "react";
 import {usePathname,useSearchParams} from "next/navigation";
 import NavIcon from "./shared/NavIcon";
 import Image from "next/image";
@@ -16,6 +17,18 @@ export default function SiteHeader() {
   const {t}=usePreferences();
   const activeTab=pages.findIndex(([url])=>url===path);
   const suffix=demo?"?demo=1":"";
+  useEffect(()=>{
+    const onClick=(e)=>{
+      if(e.button!==0||e.metaKey||e.ctrlKey||e.shiftKey||e.altKey||e.defaultPrevented)return;
+      const a=e.target instanceof Element?e.target.closest("a[href]"):null;
+      const href=a?(a.getAttribute("href")||"").split(/[?#]/)[0]:"";
+      const from=pages.findIndex(([url])=>url===path);
+      const to=pages.findIndex(([url])=>url===href);
+      document.documentElement.dataset.navDir=to>=0&&to!==from?(to>from?"forward":"back"):"neutral";
+    };
+    document.addEventListener("click",onClick,true);
+    return()=>document.removeEventListener("click",onClick,true);
+  },[path]);
   return <header className="rc-header"><div className="rc-bar">
     <Link href={"/"+suffix} className="brand">
       <Image src="/home-solar-logo.svg" alt="Home Solar" width={152} height={48} unoptimized/>
