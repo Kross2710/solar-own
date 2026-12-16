@@ -1,5 +1,6 @@
 """Version + system block for the settings sheet (GET /api/system)."""
 
+import re
 import tempfile
 import unittest
 from pathlib import Path
@@ -39,7 +40,7 @@ class SystemEndpointTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         body = response.json()
         self.assertEqual(set(body), {"version", "system"})
-        self.assertEqual(set(body["version"]), {"release", "started_at", "python"})
+        self.assertEqual(set(body["version"]), {"semver", "release", "started_at", "python"})
         self.assertEqual(
             set(body["system"]),
             {
@@ -60,6 +61,8 @@ class SystemEndpointTests(unittest.TestCase):
             r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\+00:00$",
         )
         self.assertRegex(body["version"]["python"], r"^\d+\.\d+")
+        semver = body["version"]["semver"]
+        self.assertTrue(semver is None or re.match(r"^\d+\.\d+\.\d+", semver))
         load = body["system"]["load"]
         self.assertTrue(load is None or (isinstance(load, list) and len(load) == 3))
         # Fixed whitelist only — nothing derived from config.json may leak.
@@ -118,6 +121,25 @@ class ProcParsingTests(unittest.TestCase):
 
         self.assertAlmostEqual(system_module._read_proc_first_float(path), 123456.78)
         self.assertIsNone(system_module._read_proc_first_float(path + ".missing"))
+
+
+class SemverReaderTests(unittest.TestCase):
+    def _write(self, content: str) -> Path:
+        with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False, encoding="utf-8") as fh:
+            fh.write(content)
+            path = Path(fh.name)
+        self.addCleanup(path.unlink)
+        return path
+
+    def test_valid_file_returns_version(self) -> None:
+        self.assertEqual(system_module._read_semver(self._write('{"version": "1.2.3"}')), "1.2.3")
+
+    def test_missing_file_is_none(self) -> None:
+        self.assertIsNone(system_module._read_semver(Path("/nonexistent/version.json")))
+
+    def test_malformed_or_wrong_shape_is_none(self) -> None:
+        for content in ("not json", '{"version": 42}', '{"other": "x"}', "[1, 2]", ""):
+            self.assertIsNone(system_module._read_semver(self._write(content)), content)
 
 
 if __name__ == "__main__":
