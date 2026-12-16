@@ -5,6 +5,14 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.0](https://github.com/Kross2710/solar-own/compare/v0.2.0...v0.3.0) (2026-12-16)
+
+
+### Added
+
+* gentle fade + rise page transition ([#90](https://github.com/Kross2710/solar-own/issues/90)) ([fa0f8bd](https://github.com/Kross2710/solar-own/commit/fa0f8bd73df1328d2743a5edafe4222e2a17e2ec))
+* gentle fade + rise page transition + stable content frame ([8e46e53](https://github.com/Kross2710/solar-own/commit/8e46e5389c333f5bab996310ddf33908b787986e))
+
 ## [0.2.0](https://github.com/Kross2710/solar-own/compare/v0.1.0-rc.1...v0.2.0) (2026-12-16)
 
 
