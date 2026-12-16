@@ -19,7 +19,7 @@ automates releases with [release-please](https://github.com/googleapis/release-p
    commit (`version.json`, `package.json`, `CHANGELOG.md`, manifest). The auto-deploy timer
    then ships it.
 
-Force a specific version with a `release-as: X.Y.Z` label on the contributing PRs.
+Force a specific version with a `Release-As: X.Y.Z` footer in a commit body on `main` (release-please reads it from commits since the last release), or set `"release-as": "X.Y.Z"` in `.release-please-config.json` (remove it after the release).
 
 ## Changelog
 
