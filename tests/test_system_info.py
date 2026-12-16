@@ -1,5 +1,6 @@
 """Version + system block for the settings sheet (GET /api/system)."""
 
+import json
 import re
 import tempfile
 import unittest
@@ -71,11 +72,29 @@ class SystemEndpointTests(unittest.TestCase):
             self.assertNotIn(forbidden, lowered)
 
 
+    def test_semver_matches_repo_version_json(self) -> None:
+        # The endpoint must serve exactly what version.json holds (#85).
+        response = self.client.get("/api/system")
+        body = response.json()
+        on_disk = json.loads(Path(system_module._VERSION_FILE).read_text(encoding="utf-8"))
+        self.assertEqual(body["version"]["semver"], on_disk["version"])
+
+    def test_disk_usage_failure_yields_null_fields(self) -> None:
+        # disk_usage was the only unguarded OS call; OSError must not 500 (#83).
+        with mock.patch.object(system_module.shutil, "disk_usage", side_effect=OSError("no disk")):
+            response = self.client.get("/api/system")
+        self.assertEqual(response.status_code, 200)
+        body = response.json()
+        self.assertIsNone(body["system"]["disk_total_bytes"])
+        self.assertIsNone(body["system"]["disk_free_bytes"])
+
+
 class ReleaseDetectionTests(unittest.TestCase):
     def test_deploy_release_directory_wins(self) -> None:
         sha = "a1" * 20  # 40 hex characters, like solar-deploy/releases/<sha>
         with mock.patch.object(system_module.os, "getcwd", return_value=f"/srv/deploy/releases/{sha}"):
-            self.assertEqual(system_module._detect_release(), sha)
+            # Normalized to the same 12-char form the git fallback returns (#83).
+            self.assertEqual(system_module._detect_release(), sha[:12])
 
     def test_git_fallback_is_shortened(self) -> None:
         fake = mock.Mock(stdout="0123456789abcdef0123456789abcdef01234567", returncode=0)

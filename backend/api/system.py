@@ -48,7 +48,7 @@ def _detect_release() -> str:
     a dev checkout falls back to git. Computed once at import, not per request."""
     parts = os.getcwd().split(os.sep)
     if len(parts) >= 2 and parts[-2] == "releases" and _SHA40.fullmatch(parts[-1]):
-        return parts[-1]
+        return parts[-1][:12]  # same 12-char form as the git fallback below
     try:
         result = subprocess.run(
             ["git", "rev-parse", "HEAD"], capture_output=True, text=True, timeout=3, check=False,
@@ -102,6 +102,13 @@ def _meminfo_kib(key: str, path: str = "/proc/meminfo") -> int | None:
 def _loadavg() -> list[float] | None:
     try:
         return [round(value, 2) for value in os.getloadavg()]
+    except OSError:
+        return None
+
+
+def _disk_usage(path: str = "/") -> Any | None:
+    try:
+        return shutil.disk_usage(path)
     except OSError:
         return None
 
@@ -161,7 +168,7 @@ async def system() -> JSONResponse:
     """
     mem_total = _meminfo_kib("MemTotal")
     mem_available = _meminfo_kib("MemAvailable")
-    disk = shutil.disk_usage("/")
+    disk = _disk_usage()
     uptime = _read_proc_first_float("/proc/uptime")
     return JSONResponse({
         "version": {
@@ -178,8 +185,8 @@ async def system() -> JSONResponse:
             "load": _loadavg(),
             "mem_total_bytes": mem_total * 1024 if mem_total is not None else None,
             "mem_available_bytes": mem_available * 1024 if mem_available is not None else None,
-            "disk_total_bytes": disk.total,
-            "disk_free_bytes": disk.free,
+            "disk_total_bytes": disk.total if disk is not None else None,
+            "disk_free_bytes": disk.free if disk is not None else None,
             "uptime_s": int(uptime) if uptime is not None else None,
         },
     })
