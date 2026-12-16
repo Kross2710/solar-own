@@ -4,12 +4,13 @@ from contextlib import closing
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import IsolatedAsyncioTestCase, TestCase
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 from providers.cloud_goodwe import (
     CloudGoodWeProvider,
     curve_points,
     energy_by_day,
+    RATE_LIMIT_RETRIES,
     sems_password,
     sems_signature,
 )
@@ -94,3 +95,81 @@ class SemsBackfillTests(IsolatedAsyncioTestCase):
 
         self.assertEqual(count, 2)
         self.assertEqual(samples, [(f"{day}T12:45", 4000.0), (f"{day}T12:50", 5000.0)])
+
+    async def test_energy_reads_single_day_windows(self):
+        # The SEMS statistics endpoint only returns data for single-day windows,
+        # so the backfill must request one day at a time to collect anything.
+        from datetime import datetime
+
+        from providers.base import VN_TZ
+
+        provider = CloudGoodWeProvider(account="", password="")
+        self.addAsyncCleanup(provider.close)
+        today = datetime.now(VN_TZ).date()
+        calls = []
+
+        async def fake_statistics(start, end):
+            calls.append((start, end))
+            if start != end:
+                return []  # multi-day windows carry no data
+            if (today - end).days <= 2:
+                return [{"item": "pSystem", "powerData": [
+                    {"tp": f"{end.isoformat()} 12:00:00", "power": 1.0}
+                ]}]
+            return []
+
+        with patch.object(provider, "_statistics", side_effect=fake_statistics), \
+             patch.object(provider, "_ensure_station", new=AsyncMock(return_value=None)):
+            result = await provider._energy(1)
+
+        self.assertTrue(all(start == end for start, end in calls), "all calls must be single-day")
+        self.assertTrue(result, "expected at least one day of data")
+
+
+class CloudGoodWeRequestTests(IsolatedAsyncioTestCase):
+    def _make_provider(self) -> CloudGoodWeProvider:
+        provider = CloudGoodWeProvider(account="", password="")
+        self.addAsyncCleanup(provider.close)
+        provider._api = "http://fake"
+        provider._session = {"uid": "u", "token": "t", "client": "semsPlusWeb"}
+        return provider
+
+    @staticmethod
+    def _response(body: dict):
+        class FakeResponse:
+            def __init__(self, body: dict) -> None:
+                self._body = body
+
+            def json(self) -> dict:
+                return self._body
+
+        return FakeResponse(body)
+
+    async def test_request_retries_rate_limited_calls(self) -> None:
+        # A GY0429 (rate-limit) response must be retried with a backoff, not
+        # raised immediately.
+        provider = self._make_provider()
+        rate_limited = {"code": "GY0429", "msg": "rate limit"}
+        success = {"code": "0", "data": {"ok": True}}
+        mock_request = AsyncMock(side_effect=[
+            self._response(rate_limited),
+            self._response(rate_limited),
+            self._response(success),
+        ])
+        with patch.object(provider._client, "request", mock_request), \
+             patch("providers.cloud_goodwe.asyncio.sleep", new=AsyncMock()):
+            result = await provider._request("POST", "/path")
+
+        self.assertEqual(result, success)
+        self.assertEqual(mock_request.call_count, 3)
+
+    async def test_request_gives_up_after_rate_limit_retries(self) -> None:
+        provider = self._make_provider()
+        rate_limited = {"code": "GY0429", "msg": "rate limit"}
+        mock_request = AsyncMock(side_effect=[self._response(rate_limited)] * 10)
+        with patch.object(provider._client, "request", mock_request), \
+             patch("providers.cloud_goodwe.asyncio.sleep", new=AsyncMock()):
+            with self.assertRaises(RuntimeError):
+                await provider._request("POST", "/path")
+
+        self.assertEqual(mock_request.call_count, RATE_LIMIT_RETRIES + 1)

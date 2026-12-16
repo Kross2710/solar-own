@@ -10,6 +10,7 @@ from typing import Any, AsyncIterator
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 
+from backend.api.auth import rate_limited
 from backend.runtime import AppRuntime, get_runtime
 from backend.services.assistant import build_context, build_tools
 from backend.services.notices import active_notices
@@ -90,5 +91,9 @@ async def notices(runtime: AppRuntime = Depends(get_runtime)) -> JSONResponse:
 
 
 @router.post("/notices/{notice_id}/dismiss")
-async def dismiss_notice(notice_id: int, runtime: AppRuntime = Depends(get_runtime)) -> JSONResponse:
+async def dismiss_notice(
+    notice_id: int,
+    runtime: AppRuntime = Depends(get_runtime),
+    rate_limited: None = Depends(rate_limited),
+) -> JSONResponse:
     return JSONResponse({"ok": runtime.store.notice_dismiss(notice_id)})

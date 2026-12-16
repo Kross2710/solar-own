@@ -37,7 +37,14 @@ REGIONS = {
 }
 TIME_OFFSETS = {"hk": 7, "auto": 7, "cn": 8, "au": 10, "eu": 1, "us": -5}
 SUCCESS_CODES = {"0", "00000"}
-WINDOW_DAYS = 7
+# Stop the daily-energy backfill after this many consecutive empty days.
+EMPTY_DAY_LIMIT = 14
+# Error codes that mean the request was rejected by the SEMS+ rate limit.
+RATE_LIMIT_CODES = {"GY0429"}
+# Backoff between retries of a rate-limited request (seconds) and how many
+# times to retry before giving up.
+RATE_LIMIT_BACKOFF_SECONDS = 30
+RATE_LIMIT_RETRIES = 3
 
 
 def sems_password(password: str) -> str:
@@ -277,32 +284,38 @@ class CloudGoodWeProvider(Provider):
         if self._session is None or self._api is None:
             await self._login()
         session = self._session or {}
-        response = await self._client.request(
-            method,
-            f"{self._api}{path}",
-            headers=self._headers(
-                self._token_header(),
-                str(session.get("uid") or ""),
-                str(session.get("token") or ""),
-            ),
-            params=params,
-            json=json_body,
-        )
-        body = response.json()
-        code = str(body.get("code")) if isinstance(body, dict) else ""
-        if code in SUCCESS_CODES:
-            return body
-        message = ""
-        if isinstance(body, dict):
-            message = str(body.get("msg") or body.get("message") or "")
-        expired = code in {"100001", "100002"} or "token" in message.lower() or "login" in message.lower()
-        if retry and expired:
-            self._session = None
-            await self._login()
-            return await self._request(
-                method, path, params=params, json_body=json_body, retry=False,
+        for attempt in range(RATE_LIMIT_RETRIES + 1):
+            response = await self._client.request(
+                method,
+                f"{self._api}{path}",
+                headers=self._headers(
+                    self._token_header(),
+                    str(session.get("uid") or ""),
+                    str(session.get("token") or ""),
+                ),
+                params=params,
+                json=json_body,
             )
-        raise RuntimeError(f"SEMS+ {path} lỗi (code={code or response.status_code}, msg={message or '-'})")
+            body = response.json()
+            code = str(body.get("code")) if isinstance(body, dict) else ""
+            if code in SUCCESS_CODES:
+                return body
+            message = ""
+            if isinstance(body, dict):
+                message = str(body.get("msg") or body.get("message") or "")
+            expired = code in {"100001", "100002"} or "token" in message.lower() or "login" in message.lower()
+            if retry and expired:
+                self._session = None
+                await self._login()
+                return await self._request(
+                    method, path, params=params, json_body=json_body, retry=False,
+                )
+            # Rate-limited: back off and retry so a busy window does not drop
+            # the whole daily backfill.
+            if code in RATE_LIMIT_CODES and retry and attempt < RATE_LIMIT_RETRIES:
+                await asyncio.sleep(RATE_LIMIT_BACKOFF_SECONDS)
+                continue
+            raise RuntimeError(f"SEMS+ {path} lỗi (code={code or response.status_code}, msg={message or '-'})")
 
     async def _ensure_station(self) -> str:
         if self.station_id:
@@ -407,20 +420,22 @@ class CloudGoodWeProvider(Provider):
         end = datetime.now(VN_TZ).date()
         earliest = end - timedelta(days=max(1, months) * 31)
         cursor = end
-        empty_windows = 0
+        empty_days = 0
         merged: dict[str, dict[str, float]] = {}
-        while cursor >= earliest and empty_windows < 2:
-            start = max(earliest, cursor - timedelta(days=WINDOW_DAYS - 1))
+        # The statistics endpoint only returns data for single-day windows, so
+        # request one day at a time. Stop after a run of empty days so we do not
+        # keep querying into a period that has no data at all.
+        while cursor >= earliest and empty_days < EMPTY_DAY_LIMIT:
             try:
-                rows = energy_by_day(await self._statistics(start, cursor))
+                rows = energy_by_day(await self._statistics(cursor, cursor))
             except Exception:
                 rows = {}
             if any((row.get("pv") or row.get("cons") or row.get("buy")) for row in rows.values()):
                 merged.update(rows)
-                empty_windows = 0
+                empty_days = 0
             else:
-                empty_windows += 1
-            cursor = start - timedelta(days=1)
+                empty_days += 1
+            cursor -= timedelta(days=1)
             if cursor >= earliest:
                 await asyncio.sleep(0.4)
         self._energy_cache[months] = (now, merged)
