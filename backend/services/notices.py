@@ -69,9 +69,16 @@ def check_offline(runtime: AppRuntime, watch: OfflineWatch, now: datetime) -> in
     minutes = (now - watch.since).total_seconds() / 60
     if minutes < OFFLINE_MINUTES:
         return 0
-    return int(store.notice_add(
-        OFFLINE, _stamp(watch.since), "warn", {"since": _stamp(watch.since)}, _stamp(now + OFFLINE_TTL)
-    ))
+    dkey = _stamp(watch.since)
+    expires = _stamp(now + OFFLINE_TTL)
+    if store.notice_add(OFFLINE, dkey, "warn", {"since": dkey}, expires):
+        return 1
+    # Outage still ongoing after the first OFFLINE_TTL window: renew the existing row so
+    # the notice keeps reminding (INSERT OR IGNORE would otherwise drop the refreshed
+    # expires and the notice would silently vanish while the inverter is still offline).
+    # Same spirit as check_evn's daily dkey, but without spawning a row per day.
+    store.notice_renew(OFFLINE, dkey, expires)
+    return 0
 
 
 def check_evn(runtime: AppRuntime, now: datetime) -> int:

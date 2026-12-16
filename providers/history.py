@@ -701,6 +701,23 @@ class HistoryStore:
         con.close()
         return added
 
+    def notice_renew(self, kind: str, dkey: str, expires: str) -> bool:
+        """Push out the expiry of an existing (kind, dkey) notice. True when a row was renewed.
+
+        Lets a rule that re-asserts while its condition persists keep the notice visible:
+        notice_add is INSERT OR IGNORE over UNIQUE(kind, dkey), so without this renewal the
+        refreshed `expires` would be dropped and the notice would silently vanish.
+        """
+        con = sqlite3.connect(self.path)
+        cur = con.execute(
+            "UPDATE notices SET expires = ? WHERE kind = ? AND dkey = ?",
+            (expires, kind, dkey),
+        )
+        con.commit()
+        renewed = cur.rowcount > 0
+        con.close()
+        return renewed
+
     def notices_recent(self, limit: int = 20, active_at: Optional[str] = None) -> list[dict]:
         """Newest first. With `active_at` (YYYY-MM-DDTHH:MM) only unexpired, undismissed ones."""
         con = sqlite3.connect(self.path)
