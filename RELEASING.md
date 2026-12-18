@@ -7,7 +7,9 @@ automates releases with [release-please](https://github.com/googleapis/release-p
 
 `version.json` (repo root) holds the current version. release-please mirrors it to
 `frontend/solar-next/package.json` on every release; the backend serves it via
-`GET /api/system`. Never edit these by hand — the release PR does.
+`GET /api/system`. Never edit these by hand — the release PR does. The backend reads
+`version.json` once at import (`_SEMVER`, like `_RELEASE`/`_STARTED_AT`), so a runtime
+edit needs an API restart — deploys restart anyway.
 
 ## Flow
 
