@@ -8,7 +8,10 @@
         {"type": "feat", "section": "Added"},
         {"type": "fix", "section": "Fixed"},
         {"type": "perf", "section": "Performance"},
-        {"type": "revert", "section": "Reverts"}
+        {"type": "revert", "section": "Reverts"},
+        {"type": "chore", "section": "Chores"},
+        {"type": "docs", "section": "Documentation"},
+        {"type": "refactor", "section": "Refactoring"}
       ],
       "extra-files": [
         {"type": "json", "path": "version.json", "jsonpath": "$.version"},
